@@ -14,7 +14,7 @@ from app.webhook import WebhookServer
 
 def _make_config(secret: str | None = None, path: str = "/webhook") -> AppConfig:
     return AppConfig(
-        plex=PlexConfig(url="http://plex:32400", token="plex-tok", section_id="1"),
+        plex=PlexConfig(url="http://plex:32400", token="plex-tok", library_name="Movies"),
         radarr=RadarrConfig(url="http://radarr:7878", api_key="radarr-key"),
         collections={"seasonal-christmas": "Christmas Movies"},
         settings=SettingsConfig(dry_run=True),

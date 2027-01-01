@@ -15,6 +15,7 @@ import yaml
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = "/config/config.yml"
+DEFAULT_LOG_FILE = "/config/logs/holidarr.log"
 
 DEFAULT_COLLECTIONS: dict[str, str] = {
     "seasonal-newyears": "New Year's Day Movies",
@@ -52,8 +53,7 @@ class PlexConfig:
 
     url: str
     token: str = field(repr=False)
-    section_id: str | None = None
-    library_name: str | None = None
+    library_name: str = "Movies"
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ class SettingsConfig:
     add_exclusion: bool = False
     timeout_seconds: float = 30.0
     abort_on_empty_plex_collections: bool = True
-    log_file: str | None = None
+    log_file: str | None = DEFAULT_LOG_FILE
     log_max_bytes: int = 5 * 1024 * 1024
     log_backup_count: int = 3
 
@@ -128,27 +128,6 @@ def _parse_optional_non_empty_str(value: Any, field_name: str) -> str | None:
     if not cleaned:
         return None
     return cleaned
-
-
-def _parse_section_id(value: Any) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        raise ConfigError("'plex.section_id' must be a string or integer, not a boolean.")
-    if isinstance(value, int):
-        if value < 0:
-            raise ConfigError("'plex.section_id' must be non-negative.")
-        return str(value)
-    if isinstance(value, str):
-        cleaned = value.strip()
-        if not cleaned:
-            return None
-        if any(ch in cleaned for ch in ("/", "\\", "?", "#")) or any(ch.isspace() for ch in cleaned):
-            raise ConfigError(
-                f"'plex.section_id' contains invalid path characters (got {value!r})."
-            )
-        return cleaned
-    raise ConfigError("'plex.section_id' must be a string or integer.")
 
 
 def _parse_bool(value: Any, field_name: str) -> bool:
@@ -268,7 +247,7 @@ def _parse_plex(raw: Any, env: Mapping[str, str]) -> PlexConfig:
     if not isinstance(raw, dict):
         raise ConfigError("Missing or invalid 'plex' section in configuration.")
 
-    allowed_plex = {"url", "token", "section_id", "library_name"}
+    allowed_plex = {"url", "token", "library_name"}
     unknown_plex = set(raw.keys()) - allowed_plex
     if unknown_plex:
         raise ConfigError(
@@ -276,7 +255,15 @@ def _parse_plex(raw: Any, env: Mapping[str, str]) -> PlexConfig:
             f"Valid plex keys: {sorted(allowed_plex)}."
         )
 
-    url = _validate_url(raw.get("url"), "plex.url")
+    url = _parse_optional_non_empty_str(raw.get("url"), "plex.url")
+    if url is None:
+        env_url = env.get("PLEX_URL", "").strip()
+        url = env_url or None
+    if url is None:
+        raise ConfigError(
+            "Missing Plex URL: set 'plex.url' in config.yml or the PLEX_URL environment variable."
+        )
+    url = _validate_url(url, "plex.url")
     token = _parse_optional_non_empty_str(raw.get("token"), "plex.token")
     if token is None:
         env_token = env.get("PLEX_TOKEN", "").strip()
@@ -286,23 +273,16 @@ def _parse_plex(raw: Any, env: Mapping[str, str]) -> PlexConfig:
             "Missing Plex token: set 'plex.token' in config.yml or the PLEX_TOKEN environment variable."
         )
 
-    section_id = _parse_section_id(raw.get("section_id"))
     library_name = _parse_optional_non_empty_str(raw.get("library_name"), "plex.library_name")
-
-    if section_id is None and library_name is None:
-        section_id = "1"
-    elif section_id is not None and library_name is not None:
-        logger.warning(
-            "Both 'plex.section_id' (%s) and 'plex.library_name' (%s) are set; "
-            "'section_id' takes precedence.",
-            section_id,
-            library_name,
-        )
+    if library_name is None:
+        env_library_name = env.get("PLEX_LIBRARY_NAME", "").strip()
+        library_name = env_library_name or None
+    if library_name is None:
+        library_name = PlexConfig(url=url, token=token).library_name
 
     return PlexConfig(
         url=url,
         token=token,
-        section_id=section_id,
         library_name=library_name,
     )
 
@@ -319,7 +299,15 @@ def _parse_radarr(raw: Any, env: Mapping[str, str]) -> RadarrConfig:
             f"Valid radarr keys: {sorted(allowed_radarr)}."
         )
 
-    url = _validate_url(raw.get("url"), "radarr.url")
+    url = _parse_optional_non_empty_str(raw.get("url"), "radarr.url")
+    if url is None:
+        env_url = env.get("RADARR_URL", "").strip()
+        url = env_url or None
+    if url is None:
+        raise ConfigError(
+            "Missing Radarr URL: set 'radarr.url' in config.yml or the RADARR_URL environment variable."
+        )
+    url = _validate_url(url, "radarr.url")
     api_key = _parse_optional_non_empty_str(raw.get("api_key"), "radarr.api_key")
     if api_key is None:
         env_key = env.get("RADARR_API_KEY", "").strip()
@@ -400,7 +388,11 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
         and raw_dict["abort_on_empty_plex_collections"] is not None
         else defaults.abort_on_empty_plex_collections
     )
-    log_file = _parse_optional_non_empty_str(raw_dict.get("log_file"), "settings.log_file")
+    log_file = (
+        _parse_optional_non_empty_str(raw_dict["log_file"], "settings.log_file")
+        if "log_file" in raw_dict
+        else defaults.log_file
+    )
 
     raw_max_bytes = raw_dict.get("log_max_bytes")
     if raw_max_bytes is None:

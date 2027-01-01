@@ -36,8 +36,7 @@ radarr:
 
     assert cfg.plex.url == "http://plex.local:32400"
     assert cfg.plex.token == "plex-secret-123"
-    assert cfg.plex.section_id == "1"
-    assert cfg.plex.library_name is None
+    assert cfg.plex.library_name == "Movies"
     assert cfg.radarr.url == "http://radarr.local:7878"
     assert cfg.radarr.api_key == "radarr-secret-456"
     assert cfg.collections == DEFAULT_COLLECTIONS
@@ -48,6 +47,9 @@ radarr:
     assert cfg.settings.add_exclusion is False
     assert cfg.settings.timeout_seconds == 30.0
     assert cfg.settings.abort_on_empty_plex_collections is True
+    assert cfg.settings.log_file == "/config/logs/holidarr.log"
+    assert cfg.settings.log_max_bytes == 5 * 1024 * 1024
+    assert cfg.settings.log_backup_count == 3
 
 
 @pytest.mark.parametrize("collections_block", ["", "collections: null\n", "collections: {}\n", "collections: []\n"])
@@ -184,10 +186,9 @@ def test_env_fallbacks_and_overrides(tmp_path: Path) -> None:
         tmp_path,
         """
 plex:
-  url: http://plex:32400
+  url: ""
   token: ""
-radarr:
-  url: http://radarr:7878
+radarr: {}
 settings:
   dry_run: true
   run_once: true
@@ -201,14 +202,20 @@ settings:
 
     env = {
         "CONFIG_PATH": str(cfg_path),
+        "PLEX_URL": "http://plex-env:32400/",
         "PLEX_TOKEN": "env-plex-token",
+        "PLEX_LIBRARY_NAME": "Env Movies",
+        "RADARR_URL": "http://radarr-env:7878/",
         "RADARR_API_KEY": "env-radarr-key",
         "DRY_RUN": "false",
         "RUN_ONCE": "0",
     }
     cfg = load_config(env=env)
 
+    assert cfg.plex.url == "http://plex-env:32400"
     assert cfg.plex.token == "env-plex-token"
+    assert cfg.plex.library_name == "Env Movies"
+    assert cfg.radarr.url == "http://radarr-env:7878"
     assert cfg.radarr.api_key == "env-radarr-key"
     assert cfg.settings.dry_run is False
     assert cfg.settings.run_once is False
@@ -217,13 +224,14 @@ settings:
     assert cfg.settings.abort_on_empty_plex_collections is False
 
 
-def test_yaml_tokens_take_precedence_over_env_fallback(tmp_path: Path) -> None:
+def test_yaml_values_take_precedence_over_env_fallbacks(tmp_path: Path) -> None:
     cfg_path = _write_yaml(
         tmp_path,
         """
 plex:
   url: http://plex:32400
   token: yaml-plex-token
+  library_name: YAML Movies
 radarr:
   url: http://radarr:7878
   api_key: yaml-radarr-key
@@ -231,22 +239,29 @@ radarr:
     )
     cfg = load_config(
         cfg_path,
-        env={"PLEX_TOKEN": "env-plex-token", "RADARR_API_KEY": "env-radarr-key"},
+        env={
+            "PLEX_URL": "http://plex-env:32400",
+            "PLEX_TOKEN": "env-plex-token",
+            "PLEX_LIBRARY_NAME": "Env Movies",
+            "RADARR_URL": "http://radarr-env:7878",
+            "RADARR_API_KEY": "env-radarr-key",
+        },
     )
+    assert cfg.plex.url == "http://plex:32400"
     assert cfg.plex.token == "yaml-plex-token"
+    assert cfg.plex.library_name == "YAML Movies"
+    assert cfg.radarr.url == "http://radarr:7878"
     assert cfg.radarr.api_key == "yaml-radarr-key"
 
 
-def test_plex_library_name_and_section_id_handling(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_plex_library_name_handling(tmp_path: Path) -> None:
     lib_cfg = _write_yaml(
         tmp_path,
         """
 plex:
   url: http://plex:32400
   token: tok
-  library_name: Movies
+  library_name: Films
 radarr:
   url: http://radarr:7878
   api_key: key
@@ -254,47 +269,68 @@ radarr:
         name="lib.yml",
     )
     cfg = load_config(lib_cfg, env={})
-    assert cfg.plex.section_id is None
-    assert cfg.plex.library_name == "Movies"
+    assert cfg.plex.library_name == "Films"
 
-    int_sec_cfg = _write_yaml(
-        tmp_path,
-        """
-plex:
-  url: http://plex:32400
-  token: tok
-  section_id: 4
-radarr:
-  url: http://radarr:7878
-  api_key: key
-""",
-        name="sec.yml",
-    )
-    cfg2 = load_config(int_sec_cfg, env={})
-    assert cfg2.plex.section_id == "4"
-    assert cfg2.plex.library_name is None
-
-    both_cfg = _write_yaml(
+    section_id_cfg = _write_yaml(
         tmp_path,
         """
 plex:
   url: http://plex:32400
   token: tok
   section_id: "2"
-  library_name: Movies
 radarr:
   url: http://radarr:7878
   api_key: key
 """,
-        name="both.yml",
+        name="sec.yml",
     )
-    with caplog.at_level("WARNING"):
-        cfg3 = load_config(both_cfg, env={})
-    assert cfg3.plex.section_id == "2"
-    assert "takes precedence" in caplog.text
+    with pytest.raises(ConfigError, match="Unknown key\\(s\\) in 'plex'"):
+        load_config(section_id_cfg, env={})
 
 
 def test_validation_errors_for_missing_credentials_and_invalid_settings(tmp_path: Path) -> None:
+    no_plex_url = _write_yaml(
+        tmp_path,
+        """
+plex:
+  token: tok
+radarr:
+  url: http://radarr:7878
+  api_key: key
+""",
+        name="no_plex_url.yml",
+    )
+    with pytest.raises(ConfigError, match="PLEX_URL"):
+        load_config(no_plex_url, env={})
+
+    no_radarr_url = _write_yaml(
+        tmp_path,
+        """
+plex:
+  url: http://plex:32400
+  token: tok
+radarr:
+  api_key: key
+""",
+        name="no_radarr_url.yml",
+    )
+    with pytest.raises(ConfigError, match="RADARR_URL"):
+        load_config(no_radarr_url, env={})
+
+    bad_env_url = _write_yaml(
+        tmp_path,
+        """
+plex:
+  token: tok
+radarr:
+  url: http://radarr:7878
+  api_key: key
+""",
+        name="bad_env_url.yml",
+    )
+    with pytest.raises(ConfigError, match="plex.url"):
+        load_config(bad_env_url, env={"PLEX_URL": "not-a-url"})
+
     no_plex_token = _write_yaml(
         tmp_path,
         """
@@ -437,22 +473,6 @@ radarr:
     with pytest.raises(ConfigError, match="Unknown key\\(s\\) in 'plex'"):
         load_config(unknown_plex, env={})
 
-    bad_section_id = _write_yaml(
-        tmp_path,
-        """
-plex:
-  url: http://plex:32400
-  token: tok
-  section_id: "1/../../admin"
-radarr:
-  url: http://radarr:7878
-  api_key: key
-""",
-        name="bad_section_id.yml",
-    )
-    with pytest.raises(ConfigError, match="invalid path characters"):
-        load_config(bad_section_id, env={})
-
 
 def test_missing_file_and_invalid_yaml_errors(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="not found"):
@@ -483,6 +503,25 @@ radarr:
     rendered = repr(cfg)
     assert "super-secret-plex-token" not in rendered
     assert "super-secret-radarr-key" not in rendered
+
+
+def test_log_file_can_be_explicitly_disabled(tmp_path: Path) -> None:
+    for value in ('""', "null"):
+        cfg_path = _write_yaml(
+            tmp_path,
+            f"""
+plex:
+  url: http://plex:32400
+  token: tok
+radarr:
+  url: http://radarr:7878
+  api_key: key
+settings:
+  log_file: {value}
+""",
+        )
+        cfg = load_config(cfg_path, env={})
+        assert cfg.settings.log_file is None
 
 
 def test_config_example_yml_loads_cleanly_with_env_tokens() -> None:

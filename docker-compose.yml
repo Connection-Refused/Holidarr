@@ -5,13 +5,14 @@ services:
     container_name: holidarr
     restart: unless-stopped
     volumes:
-      - ./config:/config:ro
-      # If enabling log_file inside /config (e.g. /config/logs/holidarr.log),
-      # change :ro above to :rw (or mount a separate writable /logs volume).
+      - ./config:/config
+      # Log file defaults to /config/logs/holidarr.log (created automatically).
+      # To keep /config read-only, change to ./config:/config:ro and set
+      # log_file: "" in config.yml (or mount a separate writable /logs volume and set LOG_FILE).
       # - ./logs:/logs
     environment:
       - CONFIG_PATH=/config/config.yml
-      # Optional rotating log file path (in addition to stdout):
+      # Optional override for rotating log file path (in addition to stdout):
       # - LOG_FILE=/logs/holidarr.log
       # Run continuously on the configured interval_hours schedule:
       - RUN_ONCE=false
@@ -21,8 +22,11 @@ services:
       # - WEBHOOK_SECRET=change-me
       # Optional override (dry_run defaults to true in config.example.yml and app defaults):
       # - DRY_RUN=false
-      # Optional secret fallbacks (used when omitted from config.yml):
+      # Optional connection/secret fallbacks (used when omitted from config.yml):
+      # - PLEX_URL=http://plex:32400
       # - PLEX_TOKEN=your-plex-token
+      # - PLEX_LIBRARY_NAME=Movies
+      # - RADARR_URL=http://radarr:7878
       # - RADARR_API_KEY=your-radarr-api-key
       # - LOG_LEVEL=INFO
     # Uncomment if exposing webhook mode outside the Docker network:

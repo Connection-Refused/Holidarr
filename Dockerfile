@@ -13,7 +13,7 @@ COPY app/ ./app/
 
 RUN groupadd --system appgroup \
     && useradd --system --gid appgroup --no-create-home --shell /usr/sbin/nologin appuser \
-    && mkdir -p /config \
+    && mkdir -p /config /config/logs \
     && chown -R appuser:appgroup /config
 
 VOLUME ["/config"]

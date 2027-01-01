@@ -87,13 +87,10 @@ class PlexClient:
         return payload
 
     def resolve_section_id(self) -> str:
-        """Return configured section_id or look it up by library_name."""
-        if self._config.section_id is not None:
-            return self._config.section_id
-
+        """Resolve the Plex library section ID by configured library_name."""
         library_name = self._config.library_name
-        if not library_name:
-            raise PlexClientError("Neither plex.section_id nor plex.library_name is configured.")
+        if not library_name or not library_name.strip():
+            raise PlexClientError("plex.library_name is not configured.")
 
         payload = self._get_json("/library/sections")
         directories = payload["MediaContainer"].get("Directory") or []
@@ -128,7 +125,7 @@ class PlexClient:
             keys = [str(entry.get("key")) for entry in matches]
             raise PlexClientError(
                 f"Multiple Plex libraries match {library_name!r} (section IDs: {keys}). "
-                "Specify 'plex.section_id' explicitly."
+                "Ensure 'plex.library_name' uniquely identifies a single library."
             )
 
         key = matches[0].get("key")

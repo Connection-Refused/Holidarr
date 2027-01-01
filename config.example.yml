@@ -2,15 +2,16 @@
 # Never commit real tokens or API keys to version control.
 
 plex:
+  # Optional here if provided via the PLEX_URL environment variable:
   url: http://plex:32400
   # Optional here if provided via the PLEX_TOKEN environment variable:
   token: ""
-  # Specify EITHER section_id OR library_name.
-  # If neither is set, section_id defaults to "1".
-  section_id: "1"
-  # library_name: Movies
+  # Optional here if provided via the PLEX_LIBRARY_NAME environment variable.
+  # Defaults to "Movies" if omitted.
+  library_name: Movies
 
 radarr:
+  # Optional here if provided via the RADARR_URL environment variable:
   url: http://radarr:7878
   # Optional here if provided via the RADARR_API_KEY environment variable:
   api_key: ""
@@ -64,11 +65,12 @@ settings:
   timeout_seconds: 30
   # Safety guard: abort without deleting anything if Plex returns 0 collections.
   abort_on_empty_plex_collections: true
-  # Optional rotating log file path (overridable via LOG_FILE env var).
+  # Rotating log file path (overridable via LOG_FILE env var).
+  # Parent directories are created automatically if they do not exist.
   # Logs always continue to go to stdout as well.
-  # If writing inside /config, mount /config as read-write (:rw) and ensure the
-  # container UID/GID can write to the target directory.
-  log_file: ""
+  # Ensure /config is mounted read-write (:rw) and writable by the container UID/GID,
+  # or set log_file: "" to disable file logging.
+  log_file: /config/logs/holidarr.log
   log_max_bytes: 5242880
   log_backup_count: 3
 

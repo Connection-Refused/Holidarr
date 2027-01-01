@@ -32,29 +32,42 @@ def _mock_response(
     return resp
 
 
-def test_plex_get_collections_by_section_id() -> None:
+def test_plex_get_collections_resolves_library_and_headers() -> None:
     session = MagicMock(spec=requests.Session)
-    session.get.return_value = _mock_response(
-        json_data={
-            "MediaContainer": {
-                "Metadata": [
-                    {"title": "Christmas Movies"},
-                    {"title": "  Halloween Movies  "},
-                    {"title": ""},
-                ]
+    session.get.side_effect = [
+        _mock_response(
+            json_data={
+                "MediaContainer": {
+                    "Directory": [
+                        {"key": "1", "title": "TV Shows", "type": "show"},
+                        {"key": "3", "title": "Movies", "type": "movie"},
+                    ]
+                }
             }
-        }
-    )
+        ),
+        _mock_response(
+            json_data={
+                "MediaContainer": {
+                    "Metadata": [
+                        {"title": "Christmas Movies"},
+                        {"title": "  Halloween Movies  "},
+                        {"title": ""},
+                    ]
+                }
+            }
+        ),
+    ]
 
     client = PlexClient(
-        PlexConfig(url="http://plex:32400", token="secret-plex-tok", section_id="3"),
+        PlexConfig(url="http://plex:32400", token="secret-plex-tok", library_name="Movies"),
         timeout_seconds=15,
         session=session,
     )
     collections = client.get_collections()
 
     assert collections == ["Christmas Movies", "Halloween Movies"]
-    session.get.assert_called_once_with(
+    assert session.get.call_args_list[0].args[0] == "http://plex:32400/library/sections"
+    session.get.assert_called_with(
         "http://plex:32400/library/sections/3/collections",
         headers={"X-Plex-Token": "secret-plex-tok", "Accept": "application/json"},
         timeout=15,
@@ -63,10 +76,15 @@ def test_plex_get_collections_by_section_id() -> None:
 
 def test_plex_get_collections_handles_missing_metadata_key() -> None:
     session = MagicMock(spec=requests.Session)
-    session.get.return_value = _mock_response(json_data={"MediaContainer": {"size": 0}})
+    session.get.side_effect = [
+        _mock_response(
+            json_data={"MediaContainer": {"Directory": [{"key": "1", "title": "Movies", "type": "movie"}]}}
+        ),
+        _mock_response(json_data={"MediaContainer": {"size": 0}}),
+    ]
 
     client = PlexClient(
-        PlexConfig(url="http://plex:32400", token="tok", section_id="1"),
+        PlexConfig(url="http://plex:32400", token="tok", library_name="Movies"),
         session=session,
     )
     assert client.get_collections() == []
@@ -91,7 +109,7 @@ def test_plex_get_collections_resolves_library_name_case_insensitively() -> None
     ]
 
     client = PlexClient(
-        PlexConfig(url="http://plex:32400", token="tok", section_id=None, library_name="movies"),
+        PlexConfig(url="http://plex:32400", token="tok", library_name="movies"),
         session=session,
     )
     assert client.get_collections() == ["Easter Movies"]
@@ -113,7 +131,7 @@ def test_plex_library_name_prefers_movie_type_on_duplicate_title() -> None:
     )
 
     client = PlexClient(
-        PlexConfig(url="http://plex:32400", token="tok", section_id=None, library_name="Holiday"),
+        PlexConfig(url="http://plex:32400", token="tok", library_name="Holiday"),
         session=session,
     )
     assert client.resolve_section_id() == "7"
@@ -125,7 +143,7 @@ def test_plex_library_name_not_found_and_ambiguous_errors() -> None:
         json_data={"MediaContainer": {"Directory": [{"key": "1", "title": "Films", "type": "movie"}]}}
     )
     client = PlexClient(
-        PlexConfig(url="http://plex:32400", token="tok", section_id=None, library_name="Movies"),
+        PlexConfig(url="http://plex:32400", token="tok", library_name="Movies"),
         session=session,
     )
     with pytest.raises(PlexClientError, match="Available libraries"):
@@ -151,7 +169,7 @@ def test_plex_error_redacts_token_and_validates_json() -> None:
     session.get.side_effect = requests.ConnectionError(f"failed with token={secret}")
 
     client = PlexClient(
-        PlexConfig(url="http://plex:32400", token=secret, section_id="1"),
+        PlexConfig(url="http://plex:32400", token=secret, library_name="Movies"),
         session=session,
     )
     with pytest.raises(PlexClientError) as exc_info:

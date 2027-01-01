@@ -6,7 +6,7 @@ Built for [Kometa](https://kometa.wiki/) seasonal collections: when a holiday co
 
 ## How It Works
 
-1. Queries Plex for live collections in the configured movie library (`section_id` or `library_name`).
+1. Queries Plex for live collections in the configured movie library (`library_name`).
 2. If Plex returns `0` collections and `abort_on_empty_plex_collections: true` (default), aborts safely without modifying Radarr.
 3. Compares configured `Radarr tag -> Plex collection title` mappings against live Plex collections (case-insensitive).
 4. Finds Radarr movies where:
@@ -23,11 +23,10 @@ Copy [`config.example.yml`](config.example.yml) to `./config/config.yml` (defaul
 
 | Section / Key | Default | Env Fallback / Override | Description |
 | --- | --- | --- | --- |
-| `plex.url` | *(required)* | — | Base Plex server URL (e.g. `http://plex:32400`) |
+| `plex.url` | *(required)* | `PLEX_URL` (fallback) | Base Plex server URL (e.g. `http://plex:32400`) |
 | `plex.token` | *(required)* | `PLEX_TOKEN` (fallback) | Plex authentication token (sent via `X-Plex-Token` header) |
-| `plex.section_id` | `"1"` (if no `library_name`) | — | Plex movie library section ID (takes precedence if both are set) |
-| `plex.library_name` | `null` | — | Plex library title to resolve dynamically via `/library/sections` |
-| `radarr.url` | *(required)* | — | Base Radarr URL (e.g. `http://radarr:7878`) |
+| `plex.library_name` | `"Movies"` | `PLEX_LIBRARY_NAME` (fallback) | Plex library title to resolve dynamically via `/library/sections` |
+| `radarr.url` | *(required)* | `RADARR_URL` (fallback) | Base Radarr URL (e.g. `http://radarr:7878`) |
 | `radarr.api_key` | *(required)* | `RADARR_API_KEY` (fallback) | Radarr API key (sent via `X-Api-Key` header) |
 | `collections` | Built-in Kometa defaults | — | Mapping of Radarr tag -> Plex collection title (dict or list of `{tag, collection}`) |
 | `settings.dry_run` | `true` | `DRY_RUN` (override) | Preview deletions without calling Radarr `DELETE` |
@@ -37,7 +36,7 @@ Copy [`config.example.yml`](config.example.yml) to `./config/config.yml` (defaul
 | `settings.add_exclusion` | `false` | — | Value sent to Radarr `addImportExclusion` query parameter |
 | `settings.timeout_seconds` | `30` | — | HTTP timeout in seconds for Plex and Radarr requests |
 | `settings.abort_on_empty_plex_collections` | `true` | — | Abort without deleting if Plex returns 0 collections |
-| `settings.log_file` | `null` | `LOG_FILE` (override) | Optional rotating log file path (written in addition to stdout) |
+| `settings.log_file` | `"/config/logs/holidarr.log"` | `LOG_FILE` (override) | Rotating log file path (written in addition to stdout; parent dirs created automatically; set `""` or `null` to disable) |
 | `settings.log_max_bytes` | `5242880` | — | Max bytes per log file before rotating (5 MiB) |
 | `settings.log_backup_count` | `3` | — | Number of rotated backup log files to keep |
 | `webhook.enabled` | `false` | `WEBHOOK_ENABLED` (override) | Listen for Kometa `webhooks.run_end` HTTP POST triggers |
@@ -100,11 +99,11 @@ collections:
 ```bash
 mkdir -p config
 cp config.example.yml config/config.yml
-# Edit config/config.yml with your URLs (or pass tokens via env vars)
+# Edit config/config.yml (or pass URLs, library name, and tokens via env vars)
 
 # Dry run first
 docker run --rm \
-  -v "$(pwd)/config:/config:ro" \
+  -v "$(pwd)/config:/config" \
   -e PLEX_TOKEN="your-plex-token" \
   -e RADARR_API_KEY="your-radarr-api-key" \
   -e DRY_RUN=true \
@@ -112,7 +111,7 @@ docker run --rm \
 
 # Live cleanup once verified
 docker run --rm \
-  -v "$(pwd)/config:/config:ro" \
+  -v "$(pwd)/config:/config" \
   -e PLEX_TOKEN="your-plex-token" \
   -e RADARR_API_KEY="your-radarr-api-key" \
   -e DRY_RUN=false \

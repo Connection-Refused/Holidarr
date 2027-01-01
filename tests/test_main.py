@@ -27,6 +27,7 @@ settings:
   dry_run: {"true" if dry_run else "false"}
   run_once: {"true" if run_once else "false"}
   interval_hours: 1
+  log_file: ""
 """,
         encoding="utf-8",
     )

@@ -80,8 +80,8 @@ def run_cleanup(
     if len(live_collections) == 0 and settings.abort_on_empty_plex_collections:
         reason = (
             "Plex returned 0 collections and abort_on_empty_plex_collections is enabled. "
-            "Aborting cleanup without modifying Radarr. Verify plex.section_id / "
-            "plex.library_name or set abort_on_empty_plex_collections: false if expected."
+            "Aborting cleanup without modifying Radarr. Verify plex.library_name "
+            "or set abort_on_empty_plex_collections: false if expected."
         )
         logger.warning(reason)
         return CleanupResult(
