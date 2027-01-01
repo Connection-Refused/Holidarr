@@ -1,4 +1,4 @@
-# seasonal-radarr-cleanup
+# Holidarr
 
 Dockerized Python utility that checks live Plex collections and removes **undownloaded** (`hasFile: false`) movies from Radarr for any seasonal collection no longer present in Plex.
 
@@ -105,7 +105,7 @@ docker run --rm \
   -e PLEX_TOKEN="your-plex-token" \
   -e RADARR_API_KEY="your-radarr-api-key" \
   -e DRY_RUN=true \
-  ghcr.io/connection-refused/seasonal-radarr-cleanup:latest
+  ghcr.io/connection-refused/holidarr:latest
 
 # Live cleanup once verified
 docker run --rm \
@@ -113,7 +113,7 @@ docker run --rm \
   -e PLEX_TOKEN="your-plex-token" \
   -e RADARR_API_KEY="your-radarr-api-key" \
   -e DRY_RUN=false \
-  ghcr.io/connection-refused/seasonal-radarr-cleanup:latest
+  ghcr.io/connection-refused/holidarr:latest
 ```
 
 ### Scheduled Container (Docker Compose)
@@ -136,7 +136,7 @@ Enable `webhook.enabled: true` (or set `WEBHOOK_ENABLED=true`) so Kometa trigger
 ```yaml
 # Kometa config.yml
 webhooks:
-  run_end: http://seasonal-radarr-cleanup:9789/webhook
+  run_end: http://holidarr:9789/webhook
 ```
 
 If you set `webhook.secret` (or `WEBHOOK_SECRET`), include `?token=<secret>` in the Kometa URL or send it in the `X-Webhook-Secret` header:
@@ -144,7 +144,7 @@ If you set `webhook.secret` (or `WEBHOOK_SECRET`), include `?token=<secret>` in 
 ```yaml
 # Kometa config.yml (with secret)
 webhooks:
-  run_end: http://seasonal-radarr-cleanup:9789/webhook?token=your-secret
+  run_end: http://holidarr:9789/webhook?token=your-secret
 ```
 
 - `GET /health` returns `200 {"status": "ok"}` for container health checks.

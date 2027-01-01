@@ -1,4 +1,4 @@
-"""Configuration loading and validation for Seasonal Radarr Cleanup."""
+"""Configuration loading and validation for Holidarr."""
 
 from __future__ import annotations
 

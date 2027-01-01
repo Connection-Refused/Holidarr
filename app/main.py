@@ -1,4 +1,4 @@
-"""CLI and container entrypoint for Seasonal Radarr Cleanup."""
+"""CLI and container entrypoint for Holidarr."""
 
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ def execute_once(config: AppConfig) -> int:
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="seasonal-radarr-cleanup",
+        prog="holidarr",
         description=(
             "Remove undownloaded Radarr movies whose seasonal collections "
             "are no longer present in Plex."
@@ -150,7 +150,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging(secrets=tuple(secrets))
 
     logger.info(
-        "Starting seasonal-radarr-cleanup (dry_run=%s, run_once=%s, interval_hours=%s, "
+        "Starting Holidarr (dry_run=%s, run_once=%s, interval_hours=%s, "
         "delete_files=%s, add_exclusion=%s, abort_on_empty_plex_collections=%s, "
         "webhook_enabled=%s, collections=%d).",
         config.settings.dry_run,
