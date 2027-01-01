@@ -1,0 +1,187 @@
+"""CLI and container entrypoint for Seasonal Radarr Cleanup."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import signal
+import sys
+import threading
+from typing import Sequence
+
+from app.cleanup import run_cleanup
+from app.clients import ClientError, PlexClient, RadarrClient
+from app.config import AppConfig, ConfigError, load_config
+
+logger = logging.getLogger(__name__)
+
+
+class SecretRedactingFilter(logging.Filter):
+    """Logging filter that redacts configured secrets before log output."""
+
+    def __init__(self, secrets: Sequence[str]) -> None:
+        super().__init__()
+        self._secrets = tuple(s for s in secrets if s)
+
+    def _redact(self, text: str) -> str:
+        redacted = text
+        for secret in self._secrets:
+            redacted = redacted.replace(secret, "[REDACTED]")
+        return redacted
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not self._secrets:
+            return True
+        try:
+            rendered = record.getMessage()
+        except Exception:
+            return True
+        redacted = self._redact(rendered)
+        if redacted != rendered:
+            record.msg = redacted
+            record.args = None
+        if record.exc_text:
+            record.exc_text = self._redact(record.exc_text)
+        return True
+
+
+class SecretRedactingFormatter(logging.Formatter):
+    """Formatter that ensures secrets are redacted even in formatted tracebacks."""
+
+    def __init__(self, fmt: str, secrets: Sequence[str] = ()) -> None:
+        super().__init__(fmt)
+        self._secrets = tuple(s for s in secrets if s)
+
+    def format(self, record: logging.LogRecord) -> str:
+        formatted = super().format(record)
+        for secret in self._secrets:
+            formatted = formatted.replace(secret, "[REDACTED]")
+        return formatted
+
+
+def configure_logging(level_name: str | None = None, secrets: Sequence[str] = ()) -> None:
+    """Configure root stdout logging and attach secret redaction."""
+    raw_level = (level_name or os.environ.get("LOG_LEVEL") or "INFO").strip().upper()
+    numeric_level = getattr(logging, raw_level, None)
+    if not isinstance(numeric_level, int):
+        numeric_level = logging.INFO
+
+    root = logging.getLogger()
+    root.setLevel(numeric_level)
+
+    log_format = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+    if not root.handlers:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(SecretRedactingFormatter(log_format, secrets=secrets))
+        root.addHandler(handler)
+    else:
+        for handler in root.handlers:
+            if isinstance(handler.formatter, SecretRedactingFormatter):
+                handler.setFormatter(SecretRedactingFormatter(log_format, secrets=secrets))
+
+    # Refresh redaction filters across handlers.
+    secret_filter = SecretRedactingFilter(secrets)
+    for handler in root.handlers:
+        handler.filters = [
+            existing for existing in handler.filters if not isinstance(existing, SecretRedactingFilter)
+        ]
+        if secrets:
+            handler.addFilter(secret_filter)
+
+
+def execute_once(config: AppConfig) -> int:
+    """Execute one cleanup cycle and return a process exit code."""
+    try:
+        with (
+            PlexClient(config.plex, timeout_seconds=config.settings.timeout_seconds) as plex_client,
+            RadarrClient(
+                config.radarr, timeout_seconds=config.settings.timeout_seconds
+            ) as radarr_client,
+        ):
+            result = run_cleanup(config, plex_client, radarr_client)
+    except ClientError as exc:
+        logger.error("Cleanup cycle failed: %s", exc)
+        return 1
+
+    if result.has_failures:
+        logger.error(
+            "Cleanup finished with %d deletion error(s) out of %d candidate(s).",
+            len(result.failed),
+            len(result.candidates),
+        )
+        return 1
+
+    return 0
+
+
+def _build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="seasonal-radarr-cleanup",
+        description=(
+            "Remove undownloaded Radarr movies whose seasonal collections "
+            "are no longer present in Plex."
+        ),
+    )
+    parser.add_argument(
+        "--config",
+        dest="config_path",
+        default=None,
+        help="Path to config.yml (overrides CONFIG_PATH env var and /config/config.yml).",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Application entrypoint."""
+    args = _build_arg_parser().parse_args(argv)
+    configure_logging()
+
+    try:
+        config = load_config(config_path=args.config_path)
+    except ConfigError as exc:
+        logger.error("Configuration error: %s", exc)
+        return 1
+
+    configure_logging(secrets=(config.plex.token, config.radarr.api_key))
+
+    logger.info(
+        "Starting seasonal-radarr-cleanup (dry_run=%s, run_once=%s, interval_hours=%s, "
+        "delete_files=%s, add_exclusion=%s, abort_on_empty_plex_collections=%s, collections=%d).",
+        config.settings.dry_run,
+        config.settings.run_once,
+        config.settings.interval_hours,
+        config.settings.delete_files,
+        config.settings.add_exclusion,
+        config.settings.abort_on_empty_plex_collections,
+        len(config.collections),
+    )
+
+    if config.settings.run_once:
+        return execute_once(config)
+
+    stop_event = threading.Event()
+
+    def _handle_shutdown(signum: int, _frame: object) -> None:
+        logger.info("Received signal %d; shutting down.", signum)
+        stop_event.set()
+
+    signal.signal(signal.SIGTERM, _handle_shutdown)
+    signal.signal(signal.SIGINT, _handle_shutdown)
+
+    interval_seconds = config.settings.interval_hours * 3600.0
+    while not stop_event.is_set():
+        execute_once(config)
+        logger.info(
+            "Sleeping for %.2f hour(s) until next cleanup cycle.",
+            config.settings.interval_hours,
+        )
+        if stop_event.wait(timeout=interval_seconds):
+            break
+
+    logger.info("Shutdown complete.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

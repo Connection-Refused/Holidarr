@@ -1,0 +1,15 @@
+.git/
+.github/
+.pytest_cache/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+tests/
+pytest.ini
+config.yml
+.env
+.env.*
+docker-compose.override.yml

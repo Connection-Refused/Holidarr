@@ -1,0 +1,129 @@
+# seasonal-radarr-cleanup
+
+Dockerized Python utility that checks live Plex collections and removes **undownloaded** (`hasFile: false`) movies from Radarr for any seasonal collection no longer present in Plex.
+
+Built for [Kometa](https://kometa.wiki/) seasonal collections: when a holiday collection rotates out of Plex, movies that already downloaded stay untouched, while still-missing movies tagged for that season are removed from Radarr so they stop cluttering your wanted queue and can be re-added next season.
+
+## How It Works
+
+1. Queries Plex for live collections in the configured movie library (`section_id` or `library_name`).
+2. If Plex returns `0` collections and `abort_on_empty_plex_collections: true` (default), aborts safely without modifying Radarr.
+3. Compares configured `Radarr tag -> Plex collection title` mappings against live Plex collections (case-insensitive).
+4. Finds Radarr movies where:
+   - `hasFile` is strictly `false`
+   - The movie has at least one tag belonging to a seasonal collection **not** present in Plex
+   - The movie does **not** also carry a tag for a seasonal collection that **is** currently active in Plex
+5. In `dry_run: true` mode (default), logs all matching candidates without modifying Radarr. Otherwise removes each movie via Radarr v3 `DELETE /api/v3/movie/{id}` with `deleteFiles=false` and `addImportExclusion=false` by default.
+
+## Configuration
+
+Copy [`config.example.yml`](config.example.yml) to `./config/config.yml` (default path inside Docker is `/config/config.yml`, overridable via `CONFIG_PATH` or `--config`).
+
+### Options Reference
+
+| Section / Key | Default | Env Fallback / Override | Description |
+| --- | --- | --- | --- |
+| `plex.url` | *(required)* | — | Base Plex server URL (e.g. `http://plex:32400`) |
+| `plex.token` | *(required)* | `PLEX_TOKEN` (fallback) | Plex authentication token (sent via `X-Plex-Token` header) |
+| `plex.section_id` | `"1"` (if no `library_name`) | — | Plex movie library section ID (takes precedence if both are set) |
+| `plex.library_name` | `null` | — | Plex library title to resolve dynamically via `/library/sections` |
+| `radarr.url` | *(required)* | — | Base Radarr URL (e.g. `http://radarr:7878`) |
+| `radarr.api_key` | *(required)* | `RADARR_API_KEY` (fallback) | Radarr API key (sent via `X-Api-Key` header) |
+| `collections` | Built-in Kometa defaults | — | Mapping of Radarr tag -> Plex collection title (dict or list of `{tag, collection}`) |
+| `settings.dry_run` | `true` | `DRY_RUN` (override) | Preview deletions without calling Radarr `DELETE` |
+| `settings.run_once` | `true` | `RUN_ONCE` (override) | Run a single pass and exit; set `false` for scheduled loop |
+| `settings.interval_hours` | `24` | — | Sleep duration between runs when `run_once: false` |
+| `settings.delete_files` | `false` | — | Value sent to Radarr `deleteFiles` query parameter |
+| `settings.add_exclusion` | `false` | — | Value sent to Radarr `addImportExclusion` query parameter |
+| `settings.timeout_seconds` | `30` | — | HTTP timeout in seconds for Plex and Radarr requests |
+| `settings.abort_on_empty_plex_collections` | `true` | — | Abort without deleting if Plex returns 0 collections |
+
+Optional `LOG_LEVEL` environment variable sets log verbosity (`INFO` by default).
+
+### Default Kometa Seasonal Mappings
+
+Used automatically whenever `collections` is omitted, `null`, or empty (`{}` / `[]`):
+
+| Radarr Tag | Plex Collection Title |
+| --- | --- |
+| `seasonal-thanksgiving` | `Thanksgiving Movies` |
+| `seasonal-christmas` | `Christmas Movies` |
+| `seasonal-newyears` | `New Year's Day Movies` |
+| `seasonal-easter` | `Easter Movies` |
+| `seasonal-independence` | `Independence Day Movies` |
+| `seasonal-halloween` | `Halloween Movies` |
+
+Custom mappings support both formats:
+
+```yaml
+# Simple mapping
+collections:
+  seasonal-christmas: Christmas Movies
+  seasonal-halloween: Halloween Movies
+```
+
+```yaml
+# List of objects
+collections:
+  - tag: seasonal-christmas
+    collection: Christmas Movies
+  - tag: seasonal-halloween
+    collection: Halloween Movies
+```
+
+## Docker Usage
+
+### One-Shot Run (Cron / Manual)
+
+```bash
+mkdir -p config
+cp config.example.yml config/config.yml
+# Edit config/config.yml with your URLs (or pass tokens via env vars)
+
+# Dry run first
+docker run --rm \
+  -v "$(pwd)/config:/config:ro" \
+  -e PLEX_TOKEN="your-plex-token" \
+  -e RADARR_API_KEY="your-radarr-api-key" \
+  -e DRY_RUN=true \
+  ghcr.io/connection-refused/seasonal-radarr-cleanup:latest
+
+# Live cleanup once verified
+docker run --rm \
+  -v "$(pwd)/config:/config:ro" \
+  -e PLEX_TOKEN="your-plex-token" \
+  -e RADARR_API_KEY="your-radarr-api-key" \
+  -e DRY_RUN=false \
+  ghcr.io/connection-refused/seasonal-radarr-cleanup:latest
+```
+
+### Scheduled Container (Docker Compose)
+
+The included [`docker-compose.yml`](docker-compose.yml) runs in scheduled mode (`RUN_ONCE=false`), while `dry_run` defaults to `true` via `config.example.yml` and application defaults:
+
+```bash
+mkdir -p config
+cp config.example.yml config/config.yml
+docker compose up -d
+docker compose logs -f
+```
+
+Once the dry-run output matches what you expect, set `settings.dry_run: false` in `config/config.yml` (or uncomment `DRY_RUN=false` in `docker-compose.yml`) and recreate the container.
+
+## Safety Behavior
+
+- **Downloaded movies are never targeted**: only movies where Radarr reports `hasFile: false` are considered, and `deleteFiles=false` is sent by default.
+- **Re-addable next season**: `addImportExclusion=false` is sent by default (`settings.add_exclusion: false`).
+- **Multi-season overlap protection**: if an undownloaded movie has tags for both an inactive seasonal collection and a currently active Plex seasonal collection, it is kept.
+- **Empty Plex guard**: if Plex returns `0` collections, cleanup aborts without touching Radarr (exit code `0` with a warning) unless `abort_on_empty_plex_collections: false`.
+- **Credential redaction**: Plex tokens and Radarr API keys are sent only via HTTP headers (`X-Plex-Token`, `X-Api-Key`), masked from dataclass `repr`, and redacted from log output and error messages.
+- **Error handling**: per-movie delete failures are logged without stopping the remaining candidates. In `run_once` mode, fatal config/API errors or any deletion failure exit with status code `1`.
+
+## Local Development
+
+```bash
+python -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt -r requirements-dev.txt
+pytest -v
+```

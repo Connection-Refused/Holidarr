@@ -1,0 +1,439 @@
+"""Configuration loading and validation for Seasonal Radarr Cleanup."""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Mapping
+from urllib.parse import urlparse
+
+import yaml
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_CONFIG_PATH = "/config/config.yml"
+
+DEFAULT_COLLECTIONS: dict[str, str] = {
+    "seasonal-thanksgiving": "Thanksgiving Movies",
+    "seasonal-christmas": "Christmas Movies",
+    "seasonal-newyears": "New Year's Day Movies",
+    "seasonal-easter": "Easter Movies",
+    "seasonal-independence": "Independence Day Movies",
+    "seasonal-halloween": "Halloween Movies",
+}
+
+_TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
+_FALSY_ENV_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+class ConfigError(ValueError):
+    """Raised when configuration is missing or invalid."""
+
+
+@dataclass(frozen=True)
+class PlexConfig:
+    """Plex server connection and library targeting configuration."""
+
+    url: str
+    token: str = field(repr=False)
+    section_id: str | None = None
+    library_name: str | None = None
+
+
+@dataclass(frozen=True)
+class RadarrConfig:
+    """Radarr server connection configuration."""
+
+    url: str
+    api_key: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class SettingsConfig:
+    """Runtime and safety behavior settings."""
+
+    dry_run: bool = True
+    run_once: bool = True
+    interval_hours: float = 24.0
+    delete_files: bool = False
+    add_exclusion: bool = False
+    timeout_seconds: float = 30.0
+    abort_on_empty_plex_collections: bool = True
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    """Top-level validated application configuration."""
+
+    plex: PlexConfig
+    radarr: RadarrConfig
+    collections: dict[str, str]
+    settings: SettingsConfig
+
+
+def _validate_url(value: Any, field_name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"'{field_name}' must be a non-empty URL string.")
+    cleaned = value.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ConfigError(
+            f"'{field_name}' must be a valid http:// or https:// URL (got {value!r})."
+        )
+    if parsed.query or parsed.fragment:
+        raise ConfigError(
+            f"'{field_name}' must be a base URL without query parameters or fragments."
+        )
+    return cleaned
+
+
+def _parse_optional_non_empty_str(value: Any, field_name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ConfigError(f"'{field_name}' must be a string.")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    return cleaned
+
+
+def _parse_section_id(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ConfigError("'plex.section_id' must be a string or integer, not a boolean.")
+    if isinstance(value, int):
+        if value < 0:
+            raise ConfigError("'plex.section_id' must be non-negative.")
+        return str(value)
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if any(ch in cleaned for ch in ("/", "\\", "?", "#")) or any(ch.isspace() for ch in cleaned):
+            raise ConfigError(
+                f"'plex.section_id' contains invalid path characters (got {value!r})."
+            )
+        return cleaned
+    raise ConfigError("'plex.section_id' must be a string or integer.")
+
+
+def _parse_bool(value: Any, field_name: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"'{field_name}' must be a boolean (true or false).")
+    return value
+
+
+def _parse_env_bool(raw_value: str, env_name: str) -> bool:
+    normalized = raw_value.strip().lower()
+    if normalized in _TRUTHY_ENV_VALUES:
+        return True
+    if normalized in _FALSY_ENV_VALUES:
+        return False
+    raise ConfigError(
+        f"Environment variable '{env_name}' has invalid boolean value {raw_value!r}. "
+        "Expected one of: true, false, 1, 0, yes, no, on, off."
+    )
+
+
+def _parse_positive_number(value: Any, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"'{field_name}' must be a positive number.")
+    result = float(value)
+    if not math.isfinite(result) or result <= 0:
+        raise ConfigError(f"'{field_name}' must be a finite number greater than 0.")
+    return result
+
+
+def _parse_collections(raw: Any) -> dict[str, str]:
+    """Parse and validate the optional collections mapping.
+
+    Supports:
+    - Omitted / None / empty dict / empty list -> built-in Kometa defaults.
+    - Dict of {radarr_tag: plex_collection_title}.
+    - List of {"tag": radarr_tag, "collection": plex_collection_title} objects.
+    """
+    if raw is None or raw == {} or raw == []:
+        logger.info(
+            "No custom 'collections' configured; using %d built-in Kometa seasonal defaults.",
+            len(DEFAULT_COLLECTIONS),
+        )
+        return dict(DEFAULT_COLLECTIONS)
+
+    parsed: dict[str, str] = {}
+    seen_normalized_tags: dict[str, str] = {}
+
+    if isinstance(raw, dict):
+        for key, val in raw.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ConfigError(
+                    "Invalid 'collections' mapping: each key (Radarr tag) must be a non-empty string."
+                )
+            if not isinstance(val, str) or not val.strip():
+                raise ConfigError(
+                    f"Invalid 'collections' entry for tag {key!r}: "
+                    "Plex collection title must be a non-empty string."
+                )
+            tag = key.strip()
+            collection = val.strip()
+            norm_tag = tag.casefold()
+            if norm_tag in seen_normalized_tags:
+                raise ConfigError(
+                    f"Duplicate Radarr tag in 'collections' (case-insensitive): "
+                    f"{seen_normalized_tags[norm_tag]!r} and {tag!r}."
+                )
+            seen_normalized_tags[norm_tag] = tag
+            parsed[tag] = collection
+        return parsed
+
+    if isinstance(raw, list):
+        allowed_keys = {"tag", "collection"}
+        for idx, item in enumerate(raw):
+            if not isinstance(item, dict):
+                raise ConfigError(
+                    f"Invalid 'collections[{idx}]': expected an object with 'tag' and 'collection' keys."
+                )
+            unknown_keys = set(item.keys()) - allowed_keys
+            if unknown_keys:
+                raise ConfigError(
+                    f"Invalid 'collections[{idx}]': unexpected key(s) {sorted(unknown_keys)}. "
+                    "Expected only 'tag' and 'collection'."
+                )
+            if "tag" not in item or "collection" not in item:
+                raise ConfigError(
+                    f"Invalid 'collections[{idx}]': each entry must define both 'tag' and 'collection'."
+                )
+            raw_tag = item["tag"]
+            raw_collection = item["collection"]
+            if not isinstance(raw_tag, str) or not raw_tag.strip():
+                raise ConfigError(
+                    f"Invalid 'collections[{idx}].tag': must be a non-empty string."
+                )
+            if not isinstance(raw_collection, str) or not raw_collection.strip():
+                raise ConfigError(
+                    f"Invalid 'collections[{idx}].collection': must be a non-empty string."
+                )
+            tag = raw_tag.strip()
+            collection = raw_collection.strip()
+            norm_tag = tag.casefold()
+            if norm_tag in seen_normalized_tags:
+                raise ConfigError(
+                    f"Duplicate Radarr tag in 'collections' (case-insensitive): "
+                    f"{seen_normalized_tags[norm_tag]!r} and {tag!r}."
+                )
+            seen_normalized_tags[norm_tag] = tag
+            parsed[tag] = collection
+        return parsed
+
+    raise ConfigError(
+        "Invalid 'collections' format: expected either a mapping of 'tag: collection_title' "
+        "or a list of objects with 'tag' and 'collection' keys."
+    )
+
+
+def _parse_plex(raw: Any, env: Mapping[str, str]) -> PlexConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("Missing or invalid 'plex' section in configuration.")
+
+    allowed_plex = {"url", "token", "section_id", "library_name"}
+    unknown_plex = set(raw.keys()) - allowed_plex
+    if unknown_plex:
+        raise ConfigError(
+            f"Unknown key(s) in 'plex': {sorted(unknown_plex)}. "
+            f"Valid plex keys: {sorted(allowed_plex)}."
+        )
+
+    url = _validate_url(raw.get("url"), "plex.url")
+    token = _parse_optional_non_empty_str(raw.get("token"), "plex.token")
+    if token is None:
+        env_token = env.get("PLEX_TOKEN", "").strip()
+        token = env_token or None
+    if token is None:
+        raise ConfigError(
+            "Missing Plex token: set 'plex.token' in config.yml or the PLEX_TOKEN environment variable."
+        )
+
+    section_id = _parse_section_id(raw.get("section_id"))
+    library_name = _parse_optional_non_empty_str(raw.get("library_name"), "plex.library_name")
+
+    if section_id is None and library_name is None:
+        section_id = "1"
+    elif section_id is not None and library_name is not None:
+        logger.warning(
+            "Both 'plex.section_id' (%s) and 'plex.library_name' (%s) are set; "
+            "'section_id' takes precedence.",
+            section_id,
+            library_name,
+        )
+
+    return PlexConfig(
+        url=url,
+        token=token,
+        section_id=section_id,
+        library_name=library_name,
+    )
+
+
+def _parse_radarr(raw: Any, env: Mapping[str, str]) -> RadarrConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("Missing or invalid 'radarr' section in configuration.")
+
+    allowed_radarr = {"url", "api_key"}
+    unknown_radarr = set(raw.keys()) - allowed_radarr
+    if unknown_radarr:
+        raise ConfigError(
+            f"Unknown key(s) in 'radarr': {sorted(unknown_radarr)}. "
+            f"Valid radarr keys: {sorted(allowed_radarr)}."
+        )
+
+    url = _validate_url(raw.get("url"), "radarr.url")
+    api_key = _parse_optional_non_empty_str(raw.get("api_key"), "radarr.api_key")
+    if api_key is None:
+        env_key = env.get("RADARR_API_KEY", "").strip()
+        api_key = env_key or None
+    if api_key is None:
+        raise ConfigError(
+            "Missing Radarr API key: set 'radarr.api_key' in config.yml or the RADARR_API_KEY environment variable."
+        )
+
+    return RadarrConfig(url=url, api_key=api_key)
+
+
+def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
+    if raw is None:
+        raw_dict: dict[str, Any] = {}
+    elif isinstance(raw, dict):
+        raw_dict = raw
+    else:
+        raise ConfigError("Invalid 'settings' section: expected a mapping.")
+
+    allowed_settings = {
+        "dry_run",
+        "run_once",
+        "interval_hours",
+        "delete_files",
+        "add_exclusion",
+        "timeout_seconds",
+        "abort_on_empty_plex_collections",
+    }
+    unknown_settings = set(raw_dict.keys()) - allowed_settings
+    if unknown_settings:
+        raise ConfigError(
+            f"Unknown key(s) in 'settings': {sorted(unknown_settings)}. "
+            f"Valid settings keys: {sorted(allowed_settings)}."
+        )
+
+    defaults = SettingsConfig()
+
+    dry_run = (
+        _parse_bool(raw_dict["dry_run"], "settings.dry_run")
+        if "dry_run" in raw_dict and raw_dict["dry_run"] is not None
+        else defaults.dry_run
+    )
+    run_once = (
+        _parse_bool(raw_dict["run_once"], "settings.run_once")
+        if "run_once" in raw_dict and raw_dict["run_once"] is not None
+        else defaults.run_once
+    )
+    interval_hours = (
+        _parse_positive_number(raw_dict["interval_hours"], "settings.interval_hours")
+        if "interval_hours" in raw_dict and raw_dict["interval_hours"] is not None
+        else defaults.interval_hours
+    )
+    delete_files = (
+        _parse_bool(raw_dict["delete_files"], "settings.delete_files")
+        if "delete_files" in raw_dict and raw_dict["delete_files"] is not None
+        else defaults.delete_files
+    )
+    add_exclusion = (
+        _parse_bool(raw_dict["add_exclusion"], "settings.add_exclusion")
+        if "add_exclusion" in raw_dict and raw_dict["add_exclusion"] is not None
+        else defaults.add_exclusion
+    )
+    timeout_seconds = (
+        _parse_positive_number(raw_dict["timeout_seconds"], "settings.timeout_seconds")
+        if "timeout_seconds" in raw_dict and raw_dict["timeout_seconds"] is not None
+        else defaults.timeout_seconds
+    )
+    abort_on_empty = (
+        _parse_bool(
+            raw_dict["abort_on_empty_plex_collections"],
+            "settings.abort_on_empty_plex_collections",
+        )
+        if "abort_on_empty_plex_collections" in raw_dict
+        and raw_dict["abort_on_empty_plex_collections"] is not None
+        else defaults.abort_on_empty_plex_collections
+    )
+
+    env_dry_run = env.get("DRY_RUN", "").strip()
+    if env_dry_run:
+        dry_run = _parse_env_bool(env_dry_run, "DRY_RUN")
+
+    env_run_once = env.get("RUN_ONCE", "").strip()
+    if env_run_once:
+        run_once = _parse_env_bool(env_run_once, "RUN_ONCE")
+
+    return SettingsConfig(
+        dry_run=dry_run,
+        run_once=run_once,
+        interval_hours=interval_hours,
+        delete_files=delete_files,
+        add_exclusion=add_exclusion,
+        timeout_seconds=timeout_seconds,
+        abort_on_empty_plex_collections=abort_on_empty,
+    )
+
+
+def load_config(
+    config_path: str | Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> AppConfig:
+    """Load, parse, and validate configuration from YAML and environment variables."""
+    effective_env = os.environ if env is None else env
+    resolved_path = Path(
+        config_path
+        if config_path is not None
+        else (effective_env.get("CONFIG_PATH", "").strip() or DEFAULT_CONFIG_PATH)
+    )
+
+    if not resolved_path.is_file():
+        raise ConfigError(f"Configuration file not found: {resolved_path}")
+
+    try:
+        raw_text = resolved_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError(f"Unable to read configuration file {resolved_path}: {exc}") from exc
+
+    try:
+        data = yaml.safe_load(raw_text)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"Failed to parse YAML in {resolved_path}: {exc}") from exc
+
+    if not isinstance(data, dict):
+        raise ConfigError(
+            f"Configuration file {resolved_path} must contain a top-level YAML mapping."
+        )
+
+    allowed_top_level = {"plex", "radarr", "collections", "settings"}
+    unknown_top_level = set(data.keys()) - allowed_top_level
+    if unknown_top_level:
+        raise ConfigError(
+            f"Unknown top-level key(s) in configuration: {sorted(unknown_top_level)}. "
+            f"Valid top-level keys: {sorted(allowed_top_level)}."
+        )
+
+    plex = _parse_plex(data.get("plex"), effective_env)
+    radarr = _parse_radarr(data.get("radarr"), effective_env)
+    collections = _parse_collections(data.get("collections"))
+    settings = _parse_settings(data.get("settings"), effective_env)
+
+    return AppConfig(
+        plex=plex,
+        radarr=radarr,
+        collections=collections,
+        settings=settings,
+    )

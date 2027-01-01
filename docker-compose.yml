@@ -1,0 +1,18 @@
+services:
+  seasonal-radarr-cleanup:
+    image: ghcr.io/connection-refused/seasonal-radarr-cleanup:latest
+    build: .
+    container_name: seasonal-radarr-cleanup
+    restart: unless-stopped
+    volumes:
+      - ./config:/config:ro
+    environment:
+      - CONFIG_PATH=/config/config.yml
+      # Run continuously on the configured interval_hours schedule:
+      - RUN_ONCE=false
+      # Optional override (dry_run defaults to true in config.example.yml and app defaults):
+      # - DRY_RUN=false
+      # Optional secret fallbacks (used when omitted from config.yml):
+      # - PLEX_TOKEN=your-plex-token
+      # - RADARR_API_KEY=your-radarr-api-key
+      # - LOG_LEVEL=INFO
