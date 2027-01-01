@@ -247,6 +247,8 @@ def _parse_collections(raw: Any) -> dict[str, str]:
 
 
 def _parse_plex(raw: Any, env: Mapping[str, str]) -> PlexConfig:
+    if raw is None:
+        raw = {}
     if not isinstance(raw, dict):
         raise ConfigError("Missing or invalid 'plex' section in configuration.")
 
@@ -291,6 +293,8 @@ def _parse_plex(raw: Any, env: Mapping[str, str]) -> PlexConfig:
 
 
 def _parse_radarr(raw: Any, env: Mapping[str, str]) -> RadarrConfig:
+    if raw is None:
+        raw = {}
     if not isinstance(raw, dict):
         raise ConfigError("Missing or invalid 'radarr' section in configuration.")
 
@@ -551,29 +555,40 @@ def load_config(
 ) -> AppConfig:
     """Load, parse, and validate configuration from YAML and environment variables."""
     effective_env = os.environ if env is None else env
-    resolved_path = Path(
-        config_path
-        if config_path is not None
-        else (effective_env.get("CONFIG_PATH", "").strip() or DEFAULT_CONFIG_PATH)
-    )
+    env_config_path = effective_env.get("CONFIG_PATH", "").strip()
+    if config_path is not None:
+        resolved_path = Path(config_path)
+        is_explicit_path = True
+    elif env_config_path:
+        resolved_path = Path(env_config_path)
+        is_explicit_path = env_config_path != DEFAULT_CONFIG_PATH
+    else:
+        resolved_path = Path(DEFAULT_CONFIG_PATH)
+        is_explicit_path = False
 
     if not resolved_path.is_file():
-        raise ConfigError(f"Configuration file not found: {resolved_path}")
-
-    try:
-        raw_text = resolved_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ConfigError(f"Unable to read configuration file {resolved_path}: {exc}") from exc
-
-    try:
-        data = yaml.safe_load(raw_text)
-    except yaml.YAMLError as exc:
-        raise ConfigError(f"Failed to parse YAML in {resolved_path}: {exc}") from exc
-
-    if not isinstance(data, dict):
-        raise ConfigError(
-            f"Configuration file {resolved_path} must contain a top-level YAML mapping."
+        if is_explicit_path:
+            raise ConfigError(f"Configuration file not found: {resolved_path}")
+        logger.info(
+            "Configuration file %s not found; loading configuration from environment variables.",
+            resolved_path,
         )
+        data: dict[str, Any] = {}
+    else:
+        try:
+            raw_text = resolved_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ConfigError(f"Unable to read configuration file {resolved_path}: {exc}") from exc
+
+        try:
+            data = yaml.safe_load(raw_text)
+        except yaml.YAMLError as exc:
+            raise ConfigError(f"Failed to parse YAML in {resolved_path}: {exc}") from exc
+
+        if not isinstance(data, dict):
+            raise ConfigError(
+                f"Configuration file {resolved_path} must contain a top-level YAML mapping."
+            )
 
     allowed_top_level = {"plex", "radarr", "collections", "settings", "webhook"}
     unknown_top_level = set(data.keys()) - allowed_top_level

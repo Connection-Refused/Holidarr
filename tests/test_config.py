@@ -576,3 +576,36 @@ settings:
     )
     with pytest.raises(ConfigError, match="settings.cron"):
         load_config(bad_yaml, env={})
+
+
+def test_env_only_config_without_default_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "is_file", lambda self: False)
+
+    env = {
+        "CONFIG_PATH": "/config/config.yml",
+        "PLEX_URL": "http://plex:32400/",
+        "PLEX_TOKEN": "env-plex-token",
+        "PLEX_LIBRARY_NAME": "Env Movies",
+        "RADARR_URL": "http://radarr:7878/",
+        "RADARR_API_KEY": "env-radarr-key",
+        "DRY_RUN": "false",
+        "RUN_ONCE": "false",
+        "CRON": "0 4 * * *",
+    }
+    cfg = load_config(env=env)
+
+    assert cfg.plex.url == "http://plex:32400"
+    assert cfg.plex.token == "env-plex-token"
+    assert cfg.plex.library_name == "Env Movies"
+    assert cfg.radarr.url == "http://radarr:7878"
+    assert cfg.radarr.api_key == "env-radarr-key"
+    assert cfg.collections == DEFAULT_COLLECTIONS
+    assert cfg.settings.dry_run is False
+    assert cfg.settings.run_once is False
+    assert cfg.settings.cron == "0 4 * * *"
+
+    with pytest.raises(ConfigError, match="PLEX_URL"):
+        load_config(env={})
+
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(env={"CONFIG_PATH": "/custom/missing.yml"})
