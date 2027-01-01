@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 
 import yaml
 
+from app.cron import parse_cron
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = "/config/config.yml"
@@ -71,6 +73,7 @@ class SettingsConfig:
     dry_run: bool = True
     run_once: bool = True
     interval_hours: float = 24.0
+    cron: str | None = None
     delete_files: bool = False
     add_exclusion: bool = False
     timeout_seconds: float = 30.0
@@ -332,6 +335,7 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
         "dry_run",
         "run_once",
         "interval_hours",
+        "cron",
         "delete_files",
         "add_exclusion",
         "timeout_seconds",
@@ -363,6 +367,11 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
         _parse_positive_number(raw_dict["interval_hours"], "settings.interval_hours")
         if "interval_hours" in raw_dict and raw_dict["interval_hours"] is not None
         else defaults.interval_hours
+    )
+    cron = (
+        _parse_optional_non_empty_str(raw_dict["cron"], "settings.cron")
+        if "cron" in raw_dict
+        else defaults.cron
     )
     delete_files = (
         _parse_bool(raw_dict["delete_files"], "settings.delete_files")
@@ -422,6 +431,16 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
     if env_run_once:
         run_once = _parse_env_bool(env_run_once, "RUN_ONCE")
 
+    env_cron = env.get("CRON", "").strip()
+    if env_cron:
+        cron = env_cron
+
+    if cron is not None:
+        try:
+            parse_cron(cron)
+        except ValueError as exc:
+            raise ConfigError(f"Invalid 'settings.cron': {exc}") from exc
+
     env_log_file = env.get("LOG_FILE", "").strip()
     if env_log_file:
         log_file = env_log_file
@@ -430,6 +449,7 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
         dry_run=dry_run,
         run_once=run_once,
         interval_hours=interval_hours,
+        cron=cron,
         delete_files=delete_files,
         add_exclusion=add_exclusion,
         timeout_seconds=timeout_seconds,

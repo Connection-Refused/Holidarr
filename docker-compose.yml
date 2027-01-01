@@ -14,8 +14,11 @@ services:
       - CONFIG_PATH=/config/config.yml
       # Optional override for rotating log file path (in addition to stdout):
       # - LOG_FILE=/logs/holidarr.log
-      # Run continuously on the configured interval_hours schedule:
+      # Run continuously on the configured interval_hours (or cron) schedule:
       - RUN_ONCE=false
+      # Optional 5-field cron schedule (overrides interval_hours when RUN_ONCE=false):
+      # - CRON=0 4 * * *
+      # - TZ=America/New_York
       # Or enable webhook mode so Kometa can trigger cleanup via webhooks.run_end:
       # - WEBHOOK_ENABLED=true
       # - WEBHOOK_PORT=9789

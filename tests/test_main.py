@@ -145,6 +145,82 @@ def test_main_scheduled_mode_loops_and_stops_on_signal_event(tmp_path: Path) -> 
     fake_event.wait.assert_called_with(timeout=3600.0)
 
 
+def test_main_cron_mode_waits_for_next_run_and_stops(tmp_path: Path) -> None:
+    from datetime import datetime
+
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(
+        """
+plex:
+  url: http://plex:32400
+  token: plex-top-secret-token
+radarr:
+  url: http://radarr:7878
+  api_key: radarr-top-secret-key
+settings:
+  dry_run: true
+  run_once: false
+  cron: "0 4 * * *"
+  log_file: ""
+""",
+        encoding="utf-8",
+    )
+
+    fake_now = datetime(2027, 1, 1, 3, 50, 0).astimezone()
+    fake_event = MagicMock()
+    # Iteration 1: wait() returns False -> executes once
+    # Iteration 2: wait() returns True -> exits without executing a second time
+    fake_event.is_set.side_effect = [False, False]
+    fake_event.wait.side_effect = [False, True]
+
+    with (
+        patch("app.main.datetime") as mock_dt,
+        patch("app.main.execute_once", return_value=0) as mock_exec,
+        patch("app.main.threading.Event", return_value=fake_event),
+        patch("app.main.signal.signal"),
+    ):
+        mock_dt.now.return_value = fake_now
+        exit_code = main(["--config", str(cfg)])
+
+    assert exit_code == 0
+    assert mock_exec.call_count == 1
+    assert fake_event.wait.call_count == 2
+    # 03:50 -> 04:00 = 600 seconds
+    fake_event.wait.assert_called_with(timeout=600.0)
+
+
+def test_main_warns_when_cron_ignored_in_run_once_mode(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(
+        """
+plex:
+  url: http://plex:32400
+  token: plex-top-secret-token
+radarr:
+  url: http://radarr:7878
+  api_key: radarr-top-secret-key
+settings:
+  dry_run: true
+  run_once: true
+  cron: "0 4 * * *"
+  log_file: ""
+""",
+        encoding="utf-8",
+    )
+
+    with (
+        patch("app.main.execute_once", return_value=0) as mock_exec,
+        caplog.at_level(logging.WARNING),
+    ):
+        exit_code = main(["--config", str(cfg)])
+
+    assert exit_code == 0
+    mock_exec.assert_called_once()
+    assert "ignored while run_once is true" in caplog.text
+
+
 def test_log_file_output_redacts_secrets_and_avoids_duplicate_handlers(tmp_path: Path) -> None:
     from logging.handlers import RotatingFileHandler
 

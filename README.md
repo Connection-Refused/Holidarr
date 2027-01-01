@@ -31,7 +31,8 @@ Copy [`config.example.yml`](config.example.yml) to `./config/config.yml` (defaul
 | `collections` | Built-in Kometa defaults | — | Mapping of Radarr tag -> Plex collection title (dict or list of `{tag, collection}`) |
 | `settings.dry_run` | `true` | `DRY_RUN` (override) | Preview deletions without calling Radarr `DELETE` |
 | `settings.run_once` | `true` | `RUN_ONCE` (override) | Run a single pass and exit; set `false` for scheduled loop |
-| `settings.interval_hours` | `24` | — | Sleep duration between runs when `run_once: false` |
+| `settings.interval_hours` | `24` | — | Sleep duration between runs when `run_once: false` and `cron` is unset |
+| `settings.cron` | `null` | `CRON` (override) | Optional 5-field cron expression (or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`) used when `run_once: false`; overrides `interval_hours` and uses container local time (`TZ`) |
 | `settings.delete_files` | `false` | — | Value sent to Radarr `deleteFiles` query parameter |
 | `settings.add_exclusion` | `false` | — | Value sent to Radarr `addImportExclusion` query parameter |
 | `settings.timeout_seconds` | `30` | — | HTTP timeout in seconds for Plex and Radarr requests |
@@ -130,6 +131,8 @@ docker compose logs -f
 ```
 
 Once the dry-run output matches what you expect, set `settings.dry_run: false` in `config/config.yml` (or uncomment `DRY_RUN=false` in `docker-compose.yml`) and recreate the container.
+
+To run on a cron schedule instead of `interval_hours`, set `settings.cron` in `config.yml` (for example `cron: "0 4 * * *"`) or pass `CRON="0 4 * * *"` as an environment variable with `RUN_ONCE=false`. Set `TZ` (for example `TZ=America/New_York`) to control the schedule's timezone.
 
 ### Webhook Mode (Kometa `run_end`)
 

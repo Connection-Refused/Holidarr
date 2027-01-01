@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -15,6 +16,7 @@ from typing import Sequence
 from app.cleanup import run_cleanup
 from app.clients import ClientError, PlexClient, RadarrClient
 from app.config import AppConfig, ConfigError, load_config
+from app.cron import parse_cron
 from app.webhook import run_webhook_server
 
 logger = logging.getLogger(__name__)
@@ -186,12 +188,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     logger.info(
-        "Starting Holidarr (dry_run=%s, run_once=%s, interval_hours=%s, "
+        "Starting Holidarr (dry_run=%s, run_once=%s, interval_hours=%s, cron=%s, "
         "delete_files=%s, add_exclusion=%s, abort_on_empty_plex_collections=%s, "
         "webhook_enabled=%s, log_file=%s, collections=%d).",
         config.settings.dry_run,
         config.settings.run_once,
         config.settings.interval_hours,
+        config.settings.cron or "disabled",
         config.settings.delete_files,
         config.settings.add_exclusion,
         config.settings.abort_on_empty_plex_collections,
@@ -201,6 +204,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     if config.webhook.enabled:
+        if config.settings.cron:
+            logger.warning(
+                "settings.cron (%r) is ignored while webhook.enabled is true.",
+                config.settings.cron,
+            )
         stop_event = threading.Event()
 
         def _handle_webhook_shutdown(signum: int, _frame: object) -> None:
@@ -212,6 +220,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_webhook_server(config, execute_once, stop_event)
 
     if config.settings.run_once:
+        if config.settings.cron:
+            logger.warning(
+                "settings.cron (%r) is ignored while run_once is true.",
+                config.settings.cron,
+            )
         return execute_once(config)
 
     stop_event = threading.Event()
@@ -223,15 +236,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _handle_shutdown)
     signal.signal(signal.SIGINT, _handle_shutdown)
 
-    interval_seconds = config.settings.interval_hours * 3600.0
-    while not stop_event.is_set():
-        execute_once(config)
-        logger.info(
-            "Sleeping for %.2f hour(s) until next cleanup cycle.",
-            config.settings.interval_hours,
-        )
-        if stop_event.wait(timeout=interval_seconds):
-            break
+    if config.settings.cron:
+        schedule = parse_cron(config.settings.cron)
+        while not stop_event.is_set():
+            now = datetime.now().astimezone()
+            next_run = schedule.next_run(now)
+            wait_seconds = max(0.0, (next_run - now).total_seconds())
+            logger.info(
+                "Next cron-scheduled cleanup (%s) at %s (in %.0f second(s)).",
+                schedule.expression,
+                next_run.isoformat(timespec="seconds"),
+                wait_seconds,
+            )
+            if stop_event.wait(timeout=wait_seconds):
+                break
+            execute_once(config)
+    else:
+        interval_seconds = config.settings.interval_hours * 3600.0
+        while not stop_event.is_set():
+            execute_once(config)
+            logger.info(
+                "Sleeping for %.2f hour(s) until next cleanup cycle.",
+                config.settings.interval_hours,
+            )
+            if stop_event.wait(timeout=interval_seconds):
+                break
 
     logger.info("Shutdown complete.")
     return 0

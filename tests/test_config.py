@@ -534,3 +534,45 @@ def test_config_example_yml_loads_cleanly_with_env_tokens() -> None:
     assert cfg.settings.dry_run is True
     assert cfg.settings.delete_files is False
     assert cfg.settings.add_exclusion is False
+
+
+def test_cron_config_and_env_override(tmp_path: Path) -> None:
+    cfg_path = _write_yaml(
+        tmp_path,
+        """
+plex:
+  url: http://plex:32400
+  token: tok
+radarr:
+  url: http://radarr:7878
+  api_key: key
+settings:
+  run_once: false
+  cron: "0 4 * * *"
+""",
+    )
+    cfg = load_config(cfg_path, env={})
+    assert cfg.settings.cron == "0 4 * * *"
+
+    overridden = load_config(cfg_path, env={"CRON": "30 2 * * 0"})
+    assert overridden.settings.cron == "30 2 * * 0"
+
+    with pytest.raises(ConfigError, match="settings.cron"):
+        load_config(cfg_path, env={"CRON": "invalid cron"})
+
+    bad_yaml = _write_yaml(
+        tmp_path,
+        """
+plex:
+  url: http://plex:32400
+  token: tok
+radarr:
+  url: http://radarr:7878
+  api_key: key
+settings:
+  cron: "99 4 * * *"
+""",
+        name="bad_cron.yml",
+    )
+    with pytest.raises(ConfigError, match="settings.cron"):
+        load_config(bad_yaml, env={})

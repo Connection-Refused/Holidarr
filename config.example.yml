@@ -55,8 +55,12 @@ settings:
   dry_run: true
   # Exit after one pass (overridable via RUN_ONCE env var).
   run_once: true
-  # Hours between runs when run_once is false.
+  # Hours between runs when run_once is false (and cron is not set).
   interval_hours: 24
+  # Optional 5-field cron expression (or @hourly/@daily/@weekly/@monthly/@yearly)
+  # to schedule runs when run_once is false. Overrides interval_hours and is
+  # overridable via the CRON environment variable. Uses the container's local timezone (TZ).
+  # cron: "0 4 * * *"
   # Passed as deleteFiles to Radarr DELETE /api/v3/movie/{id}. Keep false to never delete files on disk.
   delete_files: false
   # Passed as addImportExclusion to Radarr DELETE /api/v3/movie/{id}. Keep false so movies can return next season.
