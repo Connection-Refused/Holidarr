@@ -69,12 +69,25 @@ radarr:
 
     cfg = load_config(cfg_path, env={})
     assert cfg.collections == {
+        "seasonal-newyears": "New Year's Day Movies",
+        "seasonal-valentine": "Valentine's Day Movies",
+        "seasonal-patrick": "St. Patrick's Day Movies",
+        "seasonal-easter": "Easter Movies",
+        "seasonal-mother": "Mother's Day Movies",
+        "seasonal-memorial": "Memorial Day Movies",
+        "seasonal-father": "Father's Day Movies",
+        "seasonal-independence": "Independence Day Movies",
+        "seasonal-labor": "Labor Day Movies",
+        "seasonal-halloween": "Halloween Movies",
+        "seasonal-veteran": "Veteran's Day Movies",
         "seasonal-thanksgiving": "Thanksgiving Movies",
         "seasonal-christmas": "Christmas Movies",
-        "seasonal-newyears": "New Year's Day Movies",
-        "seasonal-easter": "Easter Movies",
-        "seasonal-independence": "Independence Day Movies",
-        "seasonal-halloween": "Halloween Movies",
+        "seasonal-aapi": "Asian American & Pacific Islander Heritage Month Movies",
+        "seasonal-disabilities": "Day of Persons with Disabilities Movies",
+        "seasonal-black-history": "Black History Month Movies",
+        "seasonal-lgbtq": "LGBTQ+ Pride Month Movies",
+        "seasonal-latinx": "Latinx Heritage Month Movies",
+        "seasonal-women": "Women's History Month Movies",
     }
 
 

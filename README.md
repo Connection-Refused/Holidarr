@@ -42,16 +42,29 @@ Optional `LOG_LEVEL` environment variable sets log verbosity (`INFO` by default)
 
 ### Default Kometa Seasonal Mappings
 
-Used automatically whenever `collections` is omitted, `null`, or empty (`{}` / `[]`):
+Used automatically whenever `collections` is omitted, `null`, or empty (`{}` / `[]`). Covers all 19 collections from Kometa's [`defaults/movie/seasonal.yml`](https://github.com/Kometa-Team/Kometa/blob/master/defaults/movie/seasonal.yml):
 
-| Radarr Tag | Plex Collection Title |
-| --- | --- |
-| `seasonal-thanksgiving` | `Thanksgiving Movies` |
-| `seasonal-christmas` | `Christmas Movies` |
-| `seasonal-newyears` | `New Year's Day Movies` |
-| `seasonal-easter` | `Easter Movies` |
-| `seasonal-independence` | `Independence Day Movies` |
-| `seasonal-halloween` | `Halloween Movies` |
+| Kometa Key | Radarr Tag | Plex Collection Title |
+| --- | --- | --- |
+| `years` | `seasonal-newyears` | `New Year's Day Movies` |
+| `valentine` | `seasonal-valentine` | `Valentine's Day Movies` |
+| `patrick` | `seasonal-patrick` | `St. Patrick's Day Movies` |
+| `easter` | `seasonal-easter` | `Easter Movies` |
+| `mother` | `seasonal-mother` | `Mother's Day Movies` |
+| `memorial` | `seasonal-memorial` | `Memorial Day Movies` |
+| `father` | `seasonal-father` | `Father's Day Movies` |
+| `independence` | `seasonal-independence` | `Independence Day Movies` |
+| `labor` | `seasonal-labor` | `Labor Day Movies` |
+| `halloween` | `seasonal-halloween` | `Halloween Movies` |
+| `veteran` | `seasonal-veteran` | `Veteran's Day Movies` |
+| `thanksgiving` | `seasonal-thanksgiving` | `Thanksgiving Movies` |
+| `christmas` | `seasonal-christmas` | `Christmas Movies` |
+| `aapi` | `seasonal-aapi` | `Asian American & Pacific Islander Heritage Month Movies` |
+| `disabilities` | `seasonal-disabilities` | `Day of Persons with Disabilities Movies` |
+| `black_history` | `seasonal-black-history` | `Black History Month Movies` |
+| `lgbtq` | `seasonal-lgbtq` | `LGBTQ+ Pride Month Movies` |
+| `latinx` | `seasonal-latinx` | `Latinx Heritage Month Movies` |
+| `women` | `seasonal-women` | `Women's History Month Movies` |
 
 Custom mappings support both formats:
 

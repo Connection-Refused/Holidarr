@@ -16,22 +16,31 @@ radarr:
   api_key: ""
 
 # Optional mapping of Radarr tag label -> Plex collection title.
-# If omitted, null, or empty, built-in Kometa seasonal defaults are used:
-#   seasonal-thanksgiving: Thanksgiving Movies
-#   seasonal-christmas: Christmas Movies
-#   seasonal-newyears: New Year's Day Movies
-#   seasonal-easter: Easter Movies
-#   seasonal-independence: Independence Day Movies
-#   seasonal-halloween: Halloween Movies
+# If omitted, null, or empty, all 19 built-in Kometa seasonal defaults are used:
+#   (from Kometa defaults/movie/seasonal.yml)
 #
-# Both simple mapping and list-of-objects formats are supported:
+# Both simple mapping and list-of-objects formats are supported.
+# Uncomment and edit below to restrict or customize the mappings:
 collections:
+  seasonal-newyears: New Year's Day Movies
+  seasonal-valentine: Valentine's Day Movies
+  seasonal-patrick: St. Patrick's Day Movies
+  seasonal-easter: Easter Movies
+  seasonal-mother: Mother's Day Movies
+  seasonal-memorial: Memorial Day Movies
+  seasonal-father: Father's Day Movies
+  seasonal-independence: Independence Day Movies
+  seasonal-labor: Labor Day Movies
+  seasonal-halloween: Halloween Movies
+  seasonal-veteran: Veteran's Day Movies
   seasonal-thanksgiving: Thanksgiving Movies
   seasonal-christmas: Christmas Movies
-  seasonal-newyears: New Year's Day Movies
-  seasonal-easter: Easter Movies
-  seasonal-independence: Independence Day Movies
-  seasonal-halloween: Halloween Movies
+  seasonal-aapi: Asian American & Pacific Islander Heritage Month Movies
+  seasonal-disabilities: Day of Persons with Disabilities Movies
+  seasonal-black-history: Black History Month Movies
+  seasonal-lgbtq: LGBTQ+ Pride Month Movies
+  seasonal-latinx: Latinx Heritage Month Movies
+  seasonal-women: Women's History Month Movies
 
 # Alternative list format:
 # collections:
