@@ -83,7 +83,7 @@ class WebhookConfig:
 
     enabled: bool = False
     host: str = "0.0.0.0"
-    port: int = 8080
+    port: int = 9789
     path: str = "/webhook"
     secret: str | None = field(default=None, repr=False)
     run_on_start: bool = False

@@ -39,7 +39,7 @@ Copy [`config.example.yml`](config.example.yml) to `./config/config.yml` (defaul
 | `settings.abort_on_empty_plex_collections` | `true` | — | Abort without deleting if Plex returns 0 collections |
 | `webhook.enabled` | `false` | `WEBHOOK_ENABLED` (override) | Listen for Kometa `webhooks.run_end` HTTP POST triggers |
 | `webhook.host` | `"0.0.0.0"` | `WEBHOOK_HOST` (override) | Bind address for webhook server |
-| `webhook.port` | `8080` | `WEBHOOK_PORT` (override) | Bind port for webhook server |
+| `webhook.port` | `9789` | `WEBHOOK_PORT` (override) | Bind port for webhook server |
 | `webhook.path` | `"/webhook"` | — | URL path accepting `POST` triggers (`GET /health` always returns `200`) |
 | `webhook.secret` | `null` | `WEBHOOK_SECRET` (fallback) | Optional shared secret (`X-Webhook-Secret` header or `?token=` query param) |
 | `webhook.run_on_start` | `false` | — | Trigger one cleanup pass on webhook server startup |
@@ -136,7 +136,7 @@ Enable `webhook.enabled: true` (or set `WEBHOOK_ENABLED=true`) so Kometa trigger
 ```yaml
 # Kometa config.yml
 webhooks:
-  run_end: http://seasonal-radarr-cleanup:8080/webhook
+  run_end: http://seasonal-radarr-cleanup:9789/webhook
 ```
 
 If you set `webhook.secret` (or `WEBHOOK_SECRET`), include `?token=<secret>` in the Kometa URL or send it in the `X-Webhook-Secret` header:
@@ -144,7 +144,7 @@ If you set `webhook.secret` (or `WEBHOOK_SECRET`), include `?token=<secret>` in 
 ```yaml
 # Kometa config.yml (with secret)
 webhooks:
-  run_end: http://seasonal-radarr-cleanup:8080/webhook?token=your-secret
+  run_end: http://seasonal-radarr-cleanup:9789/webhook?token=your-secret
 ```
 
 - `GET /health` returns `200 {"status": "ok"}` for container health checks.

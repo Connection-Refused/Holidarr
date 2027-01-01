@@ -71,7 +71,7 @@ settings:
 webhook:
   enabled: false
   host: 0.0.0.0
-  port: 8080
+  port: 9789
   path: /webhook
   # Optional shared secret (overridable via WEBHOOK_SECRET env var).
   # Pass via X-Webhook-Secret header or ?token=<secret> query parameter.

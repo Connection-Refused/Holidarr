@@ -18,7 +18,7 @@ RUN groupadd --system appgroup \
 
 VOLUME ["/config"]
 
-EXPOSE 8080
+EXPOSE 9789
 
 USER appuser
 

@@ -12,7 +12,7 @@ services:
       - RUN_ONCE=false
       # Or enable webhook mode so Kometa can trigger cleanup via webhooks.run_end:
       # - WEBHOOK_ENABLED=true
-      # - WEBHOOK_PORT=8080
+      # - WEBHOOK_PORT=9789
       # - WEBHOOK_SECRET=change-me
       # Optional override (dry_run defaults to true in config.example.yml and app defaults):
       # - DRY_RUN=false
@@ -22,4 +22,4 @@ services:
       # - LOG_LEVEL=INFO
     # Uncomment if exposing webhook mode outside the Docker network:
     # ports:
-    #   - "8080:8080"
+    #   - "9789:9789"
