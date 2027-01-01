@@ -64,6 +64,13 @@ settings:
   timeout_seconds: 30
   # Safety guard: abort without deleting anything if Plex returns 0 collections.
   abort_on_empty_plex_collections: true
+  # Optional rotating log file path (overridable via LOG_FILE env var).
+  # Logs always continue to go to stdout as well.
+  # If writing inside /config, mount /config as read-write (:rw) and ensure the
+  # container UID/GID can write to the target directory.
+  log_file: ""
+  log_max_bytes: 5242880
+  log_backup_count: 3
 
 # Optional HTTP webhook listener for Kometa's webhooks.run_end trigger.
 # When enabled, the container listens on host:port and runs cleanup when Kometa

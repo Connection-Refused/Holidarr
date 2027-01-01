@@ -142,3 +142,71 @@ def test_main_scheduled_mode_loops_and_stops_on_signal_event(tmp_path: Path) -> 
     assert call_count == 2
     assert fake_event.wait.call_count == 2
     fake_event.wait.assert_called_with(timeout=3600.0)
+
+
+def test_log_file_output_redacts_secrets_and_avoids_duplicate_handlers(tmp_path: Path) -> None:
+    from logging.handlers import RotatingFileHandler
+
+    from app.config import load_config
+    from app.main import configure_logging
+
+    log_path = tmp_path / "logs" / "holidarr.log"
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(
+        f"""
+plex:
+  url: http://plex:32400
+  token: plex-file-secret
+radarr:
+  url: http://radarr:7878
+  api_key: radarr-file-secret
+settings:
+  log_file: "{log_path.as_posix()}"
+  log_max_bytes: 1024
+  log_backup_count: 2
+""",
+        encoding="utf-8",
+    )
+
+    loaded = load_config(cfg, env={})
+    assert loaded.settings.log_file == log_path.as_posix()
+    assert loaded.settings.log_max_bytes == 1024
+    assert loaded.settings.log_backup_count == 2
+
+    # Env override takes precedence over YAML.
+    overridden = load_config(cfg, env={"LOG_FILE": "/tmp/override.log"})
+    assert overridden.settings.log_file == "/tmp/override.log"
+
+    root = logging.getLogger()
+    try:
+        configure_logging(
+            secrets=("plex-file-secret", "radarr-file-secret"),
+            log_file=str(log_path),
+            log_max_bytes=1024,
+            log_backup_count=2,
+        )
+        # Re-configuring with the same path must not add a second RotatingFileHandler.
+        configure_logging(
+            secrets=("plex-file-secret", "radarr-file-secret"),
+            log_file=str(log_path),
+            log_max_bytes=1024,
+            log_backup_count=2,
+        )
+        file_handlers = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
+        assert len(file_handlers) == 1
+
+        logging.getLogger("test.logfile").info(
+            "Check redaction: plex-file-secret radarr-file-secret"
+        )
+        file_handlers[0].flush()
+
+        content = log_path.read_text(encoding="utf-8")
+        assert "plex-file-secret" not in content
+        assert "radarr-file-secret" not in content
+        assert content.count("[REDACTED]") == 2
+        assert content.count("Check redaction:") == 1
+    finally:
+        for h in list(root.handlers):
+            if isinstance(h, RotatingFileHandler):
+                root.removeHandler(h)
+                h.close()

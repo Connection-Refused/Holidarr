@@ -37,6 +37,9 @@ Copy [`config.example.yml`](config.example.yml) to `./config/config.yml` (defaul
 | `settings.add_exclusion` | `false` | — | Value sent to Radarr `addImportExclusion` query parameter |
 | `settings.timeout_seconds` | `30` | — | HTTP timeout in seconds for Plex and Radarr requests |
 | `settings.abort_on_empty_plex_collections` | `true` | — | Abort without deleting if Plex returns 0 collections |
+| `settings.log_file` | `null` | `LOG_FILE` (override) | Optional rotating log file path (written in addition to stdout) |
+| `settings.log_max_bytes` | `5242880` | — | Max bytes per log file before rotating (5 MiB) |
+| `settings.log_backup_count` | `3` | — | Number of rotated backup log files to keep |
 | `webhook.enabled` | `false` | `WEBHOOK_ENABLED` (override) | Listen for Kometa `webhooks.run_end` HTTP POST triggers |
 | `webhook.host` | `"0.0.0.0"` | `WEBHOOK_HOST` (override) | Bind address for webhook server |
 | `webhook.port` | `9789` | `WEBHOOK_PORT` (override) | Bind port for webhook server |

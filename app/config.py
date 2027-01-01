@@ -75,6 +75,9 @@ class SettingsConfig:
     add_exclusion: bool = False
     timeout_seconds: float = 30.0
     abort_on_empty_plex_collections: bool = True
+    log_file: str | None = None
+    log_max_bytes: int = 5 * 1024 * 1024
+    log_backup_count: int = 3
 
 
 @dataclass(frozen=True)
@@ -345,6 +348,9 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
         "add_exclusion",
         "timeout_seconds",
         "abort_on_empty_plex_collections",
+        "log_file",
+        "log_max_bytes",
+        "log_backup_count",
     }
     unknown_settings = set(raw_dict.keys()) - allowed_settings
     if unknown_settings:
@@ -394,6 +400,27 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
         and raw_dict["abort_on_empty_plex_collections"] is not None
         else defaults.abort_on_empty_plex_collections
     )
+    log_file = _parse_optional_non_empty_str(raw_dict.get("log_file"), "settings.log_file")
+
+    raw_max_bytes = raw_dict.get("log_max_bytes")
+    if raw_max_bytes is None:
+        log_max_bytes = defaults.log_max_bytes
+    elif isinstance(raw_max_bytes, bool) or not isinstance(raw_max_bytes, int) or raw_max_bytes < 0:
+        raise ConfigError("'settings.log_max_bytes' must be a non-negative integer.")
+    else:
+        log_max_bytes = raw_max_bytes
+
+    raw_backup_count = raw_dict.get("log_backup_count")
+    if raw_backup_count is None:
+        log_backup_count = defaults.log_backup_count
+    elif (
+        isinstance(raw_backup_count, bool)
+        or not isinstance(raw_backup_count, int)
+        or raw_backup_count < 0
+    ):
+        raise ConfigError("'settings.log_backup_count' must be a non-negative integer.")
+    else:
+        log_backup_count = raw_backup_count
 
     env_dry_run = env.get("DRY_RUN", "").strip()
     if env_dry_run:
@@ -403,6 +430,10 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
     if env_run_once:
         run_once = _parse_env_bool(env_run_once, "RUN_ONCE")
 
+    env_log_file = env.get("LOG_FILE", "").strip()
+    if env_log_file:
+        log_file = env_log_file
+
     return SettingsConfig(
         dry_run=dry_run,
         run_once=run_once,
@@ -411,6 +442,9 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
         add_exclusion=add_exclusion,
         timeout_seconds=timeout_seconds,
         abort_on_empty_plex_collections=abort_on_empty,
+        log_file=log_file,
+        log_max_bytes=log_max_bytes,
+        log_backup_count=log_backup_count,
     )
 
 

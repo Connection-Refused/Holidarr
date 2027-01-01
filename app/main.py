@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+from logging.handlers import RotatingFileHandler
 import os
+from pathlib import Path
 import signal
 import sys
 import threading
@@ -61,8 +63,14 @@ class SecretRedactingFormatter(logging.Formatter):
         return formatted
 
 
-def configure_logging(level_name: str | None = None, secrets: Sequence[str] = ()) -> None:
-    """Configure root stdout logging and attach secret redaction."""
+def configure_logging(
+    level_name: str | None = None,
+    secrets: Sequence[str] = (),
+    log_file: str | None = None,
+    log_max_bytes: int = 5 * 1024 * 1024,
+    log_backup_count: int = 3,
+) -> None:
+    """Configure root stdout logging, optional rotating log file, and secret redaction."""
     raw_level = (level_name or os.environ.get("LOG_LEVEL") or "INFO").strip().upper()
     numeric_level = getattr(logging, raw_level, None)
     if not isinstance(numeric_level, int):
@@ -76,14 +84,33 @@ def configure_logging(level_name: str | None = None, secrets: Sequence[str] = ()
         handler = logging.StreamHandler(sys.stdout)
         handler.setFormatter(SecretRedactingFormatter(log_format, secrets=secrets))
         root.addHandler(handler)
-    else:
-        for handler in root.handlers:
-            if isinstance(handler.formatter, SecretRedactingFormatter):
-                handler.setFormatter(SecretRedactingFormatter(log_format, secrets=secrets))
 
-    # Refresh redaction filters across handlers.
+    if log_file:
+        target_path = Path(log_file)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        resolved = str(target_path.resolve())
+        existing_file_handlers = [
+            h for h in root.handlers if isinstance(h, RotatingFileHandler)
+        ]
+        matching = [h for h in existing_file_handlers if h.baseFilename == resolved]
+        if not matching:
+            for old in existing_file_handlers:
+                root.removeHandler(old)
+                old.close()
+            file_handler = RotatingFileHandler(
+                target_path,
+                maxBytes=log_max_bytes,
+                backupCount=log_backup_count,
+                encoding="utf-8",
+            )
+            file_handler.setFormatter(SecretRedactingFormatter(log_format, secrets=secrets))
+            root.addHandler(file_handler)
+
+    # Refresh formatters and redaction filters across all handlers.
     secret_filter = SecretRedactingFilter(secrets)
     for handler in root.handlers:
+        if isinstance(handler.formatter, SecretRedactingFormatter):
+            handler.setFormatter(SecretRedactingFormatter(log_format, secrets=secrets))
         handler.filters = [
             existing for existing in handler.filters if not isinstance(existing, SecretRedactingFilter)
         ]
@@ -147,12 +174,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     secrets: list[str] = [config.plex.token, config.radarr.api_key]
     if config.webhook.secret:
         secrets.append(config.webhook.secret)
-    configure_logging(secrets=tuple(secrets))
+    try:
+        configure_logging(
+            secrets=tuple(secrets),
+            log_file=config.settings.log_file,
+            log_max_bytes=config.settings.log_max_bytes,
+            log_backup_count=config.settings.log_backup_count,
+        )
+    except OSError as exc:
+        logger.error("Unable to open log file '%s': %s", config.settings.log_file, exc)
+        return 1
 
     logger.info(
         "Starting Holidarr (dry_run=%s, run_once=%s, interval_hours=%s, "
         "delete_files=%s, add_exclusion=%s, abort_on_empty_plex_collections=%s, "
-        "webhook_enabled=%s, collections=%d).",
+        "webhook_enabled=%s, log_file=%s, collections=%d).",
         config.settings.dry_run,
         config.settings.run_once,
         config.settings.interval_hours,
@@ -160,6 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.settings.add_exclusion,
         config.settings.abort_on_empty_plex_collections,
         config.webhook.enabled,
+        config.settings.log_file or "stdout-only",
         len(config.collections),
     )
 
