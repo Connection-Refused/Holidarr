@@ -37,6 +37,12 @@ Copy [`config.example.yml`](config.example.yml) to `./config/config.yml` (defaul
 | `settings.add_exclusion` | `false` | — | Value sent to Radarr `addImportExclusion` query parameter |
 | `settings.timeout_seconds` | `30` | — | HTTP timeout in seconds for Plex and Radarr requests |
 | `settings.abort_on_empty_plex_collections` | `true` | — | Abort without deleting if Plex returns 0 collections |
+| `webhook.enabled` | `false` | `WEBHOOK_ENABLED` (override) | Listen for Kometa `webhooks.run_end` HTTP POST triggers |
+| `webhook.host` | `"0.0.0.0"` | `WEBHOOK_HOST` (override) | Bind address for webhook server |
+| `webhook.port` | `8080` | `WEBHOOK_PORT` (override) | Bind port for webhook server |
+| `webhook.path` | `"/webhook"` | — | URL path accepting `POST` triggers (`GET /health` always returns `200`) |
+| `webhook.secret` | `null` | `WEBHOOK_SECRET` (fallback) | Optional shared secret (`X-Webhook-Secret` header or `?token=` query param) |
+| `webhook.run_on_start` | `false` | — | Trigger one cleanup pass on webhook server startup |
 
 Optional `LOG_LEVEL` environment variable sets log verbosity (`INFO` by default).
 
@@ -122,6 +128,28 @@ docker compose logs -f
 ```
 
 Once the dry-run output matches what you expect, set `settings.dry_run: false` in `config/config.yml` (or uncomment `DRY_RUN=false` in `docker-compose.yml`) and recreate the container.
+
+### Webhook Mode (Kometa `run_end`)
+
+Enable `webhook.enabled: true` (or set `WEBHOOK_ENABLED=true`) so Kometa triggers cleanup right after each run completes:
+
+```yaml
+# Kometa config.yml
+webhooks:
+  run_end: http://seasonal-radarr-cleanup:8080/webhook
+```
+
+If you set `webhook.secret` (or `WEBHOOK_SECRET`), include `?token=<secret>` in the Kometa URL or send it in the `X-Webhook-Secret` header:
+
+```yaml
+# Kometa config.yml (with secret)
+webhooks:
+  run_end: http://seasonal-radarr-cleanup:8080/webhook?token=your-secret
+```
+
+- `GET /health` returns `200 {"status": "ok"}` for container health checks.
+- `POST /webhook` returns `202 {"status": "accepted"}` immediately and runs cleanup on a background thread (returning `202 {"status": "already_running"}` if a pass is already active).
+- If a JSON body includes an `"event"` field other than `"run_end"` (for example `"run_start"` or `"error"`), it returns `200 {"status": "ignored"}` without triggering cleanup.
 
 ## Safety Behavior
 

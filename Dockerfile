@@ -18,6 +18,8 @@ RUN groupadd --system appgroup \
 
 VOLUME ["/config"]
 
+EXPOSE 8080
+
 USER appuser
 
 ENTRYPOINT ["python", "-m", "app.main"]

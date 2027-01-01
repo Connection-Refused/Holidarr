@@ -10,9 +10,16 @@ services:
       - CONFIG_PATH=/config/config.yml
       # Run continuously on the configured interval_hours schedule:
       - RUN_ONCE=false
+      # Or enable webhook mode so Kometa can trigger cleanup via webhooks.run_end:
+      # - WEBHOOK_ENABLED=true
+      # - WEBHOOK_PORT=8080
+      # - WEBHOOK_SECRET=change-me
       # Optional override (dry_run defaults to true in config.example.yml and app defaults):
       # - DRY_RUN=false
       # Optional secret fallbacks (used when omitted from config.yml):
       # - PLEX_TOKEN=your-plex-token
       # - RADARR_API_KEY=your-radarr-api-key
       # - LOG_LEVEL=INFO
+    # Uncomment if exposing webhook mode outside the Docker network:
+    # ports:
+    #   - "8080:8080"

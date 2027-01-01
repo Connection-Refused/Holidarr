@@ -78,6 +78,18 @@ class SettingsConfig:
 
 
 @dataclass(frozen=True)
+class WebhookConfig:
+    """Optional HTTP webhook server configuration for Kometa run_end triggers."""
+
+    enabled: bool = False
+    host: str = "0.0.0.0"
+    port: int = 8080
+    path: str = "/webhook"
+    secret: str | None = field(default=None, repr=False)
+    run_on_start: bool = False
+
+
+@dataclass(frozen=True)
 class AppConfig:
     """Top-level validated application configuration."""
 
@@ -85,6 +97,7 @@ class AppConfig:
     radarr: RadarrConfig
     collections: dict[str, str]
     settings: SettingsConfig
+    webhook: WebhookConfig = field(default_factory=WebhookConfig)
 
 
 def _validate_url(value: Any, field_name: str) -> str:
@@ -401,6 +414,91 @@ def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
     )
 
 
+def _parse_webhook(raw: Any, env: Mapping[str, str]) -> WebhookConfig:
+    if raw is None:
+        raw_dict: dict[str, Any] = {}
+    elif isinstance(raw, dict):
+        raw_dict = raw
+    else:
+        raise ConfigError("Invalid 'webhook' section: expected a mapping.")
+
+    allowed_webhook = {"enabled", "host", "port", "path", "secret", "run_on_start"}
+    unknown_webhook = set(raw_dict.keys()) - allowed_webhook
+    if unknown_webhook:
+        raise ConfigError(
+            f"Unknown key(s) in 'webhook': {sorted(unknown_webhook)}. "
+            f"Valid webhook keys: {sorted(allowed_webhook)}."
+        )
+
+    defaults = WebhookConfig()
+
+    enabled = (
+        _parse_bool(raw_dict["enabled"], "webhook.enabled")
+        if "enabled" in raw_dict and raw_dict["enabled"] is not None
+        else defaults.enabled
+    )
+    host = (
+        _parse_optional_non_empty_str(raw_dict["host"], "webhook.host") or defaults.host
+        if "host" in raw_dict
+        else defaults.host
+    )
+    raw_port = raw_dict.get("port")
+    if raw_port is None:
+        port = defaults.port
+    elif isinstance(raw_port, bool) or not isinstance(raw_port, int) or not (1 <= raw_port <= 65535):
+        raise ConfigError("'webhook.port' must be an integer between 1 and 65535.")
+    else:
+        port = raw_port
+
+    raw_path = _parse_optional_non_empty_str(raw_dict.get("path"), "webhook.path")
+    if raw_path is None:
+        path = defaults.path
+    else:
+        if not raw_path.startswith("/"):
+            raise ConfigError("'webhook.path' must start with '/'.")
+        path = raw_path.rstrip("/") or "/"
+
+    secret = _parse_optional_non_empty_str(raw_dict.get("secret"), "webhook.secret")
+    if secret is None:
+        env_secret = env.get("WEBHOOK_SECRET", "").strip()
+        secret = env_secret or None
+
+    run_on_start = (
+        _parse_bool(raw_dict["run_on_start"], "webhook.run_on_start")
+        if "run_on_start" in raw_dict and raw_dict["run_on_start"] is not None
+        else defaults.run_on_start
+    )
+
+    env_enabled = env.get("WEBHOOK_ENABLED", "").strip()
+    if env_enabled:
+        enabled = _parse_env_bool(env_enabled, "WEBHOOK_ENABLED")
+
+    env_host = env.get("WEBHOOK_HOST", "").strip()
+    if env_host:
+        host = env_host
+
+    env_port = env.get("WEBHOOK_PORT", "").strip()
+    if env_port:
+        try:
+            parsed_port = int(env_port)
+        except ValueError as exc:
+            raise ConfigError(
+                f"Invalid integer for environment variable WEBHOOK_PORT: {env_port!r}."
+            ) from exc
+        if not (1 <= parsed_port <= 65535):
+            raise ConfigError("Environment variable WEBHOOK_PORT must be between 1 and 65535.")
+        port = parsed_port
+
+    return WebhookConfig(
+        enabled=enabled,
+        host=host,
+        port=port,
+        path=path,
+        secret=secret,
+        run_on_start=run_on_start,
+    )
+
+
 def load_config(
     config_path: str | Path | None = None,
     env: Mapping[str, str] | None = None,
@@ -431,7 +529,7 @@ def load_config(
             f"Configuration file {resolved_path} must contain a top-level YAML mapping."
         )
 
-    allowed_top_level = {"plex", "radarr", "collections", "settings"}
+    allowed_top_level = {"plex", "radarr", "collections", "settings", "webhook"}
     unknown_top_level = set(data.keys()) - allowed_top_level
     if unknown_top_level:
         raise ConfigError(
@@ -443,10 +541,12 @@ def load_config(
     radarr = _parse_radarr(data.get("radarr"), effective_env)
     collections = _parse_collections(data.get("collections"))
     settings = _parse_settings(data.get("settings"), effective_env)
+    webhook = _parse_webhook(data.get("webhook"), effective_env)
 
     return AppConfig(
         plex=plex,
         radarr=radarr,
         collections=collections,
         settings=settings,
+        webhook=webhook,
     )

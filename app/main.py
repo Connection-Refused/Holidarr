@@ -13,6 +13,7 @@ from typing import Sequence
 from app.cleanup import run_cleanup
 from app.clients import ClientError, PlexClient, RadarrClient
 from app.config import AppConfig, ConfigError, load_config
+from app.webhook import run_webhook_server
 
 logger = logging.getLogger(__name__)
 
@@ -143,19 +144,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("Configuration error: %s", exc)
         return 1
 
-    configure_logging(secrets=(config.plex.token, config.radarr.api_key))
+    secrets: list[str] = [config.plex.token, config.radarr.api_key]
+    if config.webhook.secret:
+        secrets.append(config.webhook.secret)
+    configure_logging(secrets=tuple(secrets))
 
     logger.info(
         "Starting seasonal-radarr-cleanup (dry_run=%s, run_once=%s, interval_hours=%s, "
-        "delete_files=%s, add_exclusion=%s, abort_on_empty_plex_collections=%s, collections=%d).",
+        "delete_files=%s, add_exclusion=%s, abort_on_empty_plex_collections=%s, "
+        "webhook_enabled=%s, collections=%d).",
         config.settings.dry_run,
         config.settings.run_once,
         config.settings.interval_hours,
         config.settings.delete_files,
         config.settings.add_exclusion,
         config.settings.abort_on_empty_plex_collections,
+        config.webhook.enabled,
         len(config.collections),
     )
+
+    if config.webhook.enabled:
+        stop_event = threading.Event()
+
+        def _handle_webhook_shutdown(signum: int, _frame: object) -> None:
+            logger.info("Received signal %d; shutting down webhook server.", signum)
+            stop_event.set()
+
+        signal.signal(signal.SIGTERM, _handle_webhook_shutdown)
+        signal.signal(signal.SIGINT, _handle_webhook_shutdown)
+        return run_webhook_server(config, execute_once, stop_event)
 
     if config.settings.run_once:
         return execute_once(config)
