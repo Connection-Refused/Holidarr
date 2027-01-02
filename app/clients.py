@@ -7,7 +7,7 @@ from typing import Any
 
 import requests
 
-from app.config import PlexConfig, RadarrConfig
+from app.config import PlexConfig, RadarrConfig, SeerrConfig
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,10 @@ class PlexClientError(ClientError):
 
 class RadarrClientError(ClientError):
     """Raised when a Radarr API request fails or returns unexpected data."""
+
+
+class SeerrClientError(ClientError):
+    """Raised when a Seerr API request fails or returns unexpected data."""
 
 
 def _sanitize_error(exc: Exception, secret: str) -> str:
@@ -256,3 +260,106 @@ class RadarrClient:
                 f"Radarr delete failed for movie_id={movie_id}: "
                 f"{_sanitize_error(exc, self._config.api_key)}"
             ) from exc
+
+
+# Seerr / Overseerr / Jellyseerr MediaRequestStatus enum value for declined requests.
+_SEERR_REQUEST_STATUS_DECLINED = 3
+
+
+class SeerrClient:
+    """Minimal Seerr (Overseerr/Jellyseerr) v1 API client using header-based API key auth."""
+
+    def __init__(
+        self,
+        config: SeerrConfig,
+        timeout_seconds: float = 30.0,
+        session: requests.Session | None = None,
+    ) -> None:
+        self._config = config
+        self._timeout = timeout_seconds
+        self._owns_session = session is None
+        self._session = session or requests.Session()
+        self._headers = {
+            "X-Api-Key": config.api_key,
+            "Accept": "application/json",
+        }
+
+    def close(self) -> None:
+        if self._owns_session:
+            self._session.close()
+
+    def __enter__(self) -> SeerrClient:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def get_requested_movie_tmdb_ids(self, *, page_size: int = 100) -> set[int]:
+        """Fetch TMDB IDs for all non-declined movie requests in Seerr."""
+        if page_size <= 0:
+            raise ValueError("page_size must be a positive integer.")
+
+        path = "/api/v1/request"
+        url = f"{self._config.url}{path}"
+        tmdb_ids: set[int] = set()
+        skip = 0
+
+        while True:
+            try:
+                response = self._session.get(
+                    url,
+                    headers=self._headers,
+                    params={"take": page_size, "skip": skip, "filter": "all"},
+                    timeout=self._timeout,
+                )
+                response.raise_for_status()
+            except requests.RequestException as exc:
+                raise SeerrClientError(
+                    f"Seerr request failed for {path}: {_sanitize_error(exc, self._config.api_key)}"
+                ) from exc
+
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise SeerrClientError(
+                    f"Seerr returned non-JSON response for {path} (status {response.status_code})."
+                ) from exc
+
+            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                raise SeerrClientError(
+                    f"Seerr returned unexpected JSON structure for {path}: missing 'results' list."
+                )
+
+            results = payload["results"]
+            for entry in results:
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("status") == _SEERR_REQUEST_STATUS_DECLINED:
+                    continue
+                media = entry.get("media")
+                if not isinstance(media, dict):
+                    continue
+                media_type = media.get("mediaType") or entry.get("type")
+                if media_type != "movie":
+                    continue
+                tmdb_id = media.get("tmdbId")
+                if isinstance(tmdb_id, int) and not isinstance(tmdb_id, bool):
+                    tmdb_ids.add(tmdb_id)
+
+            page_info = payload.get("pageInfo")
+            total_results = (
+                page_info.get("results")
+                if isinstance(page_info, dict)
+                and isinstance(page_info.get("results"), int)
+                and not isinstance(page_info.get("results"), bool)
+                else None
+            )
+
+            skip += len(results)
+            if not results or len(results) < page_size:
+                break
+            if total_results is not None and skip >= total_results:
+                break
+
+        logger.info("Fetched %d requested movie TMDB ID(s) from Seerr.", len(tmdb_ids))
+        return tmdb_ids

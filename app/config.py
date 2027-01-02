@@ -67,6 +67,14 @@ class RadarrConfig:
 
 
 @dataclass(frozen=True)
+class SeerrConfig:
+    """Optional Seerr (Overseerr/Jellyseerr) connection configuration."""
+
+    url: str
+    api_key: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class SettingsConfig:
     """Runtime and safety behavior settings."""
 
@@ -104,6 +112,7 @@ class AppConfig:
     collections: dict[str, str]
     settings: SettingsConfig
     webhook: WebhookConfig = field(default_factory=WebhookConfig)
+    seerr: SeerrConfig | None = None
 
 
 def _validate_url(value: Any, field_name: str) -> str:
@@ -325,6 +334,47 @@ def _parse_radarr(raw: Any, env: Mapping[str, str]) -> RadarrConfig:
         )
 
     return RadarrConfig(url=url, api_key=api_key)
+
+
+def _parse_seerr(raw: Any, env: Mapping[str, str]) -> SeerrConfig | None:
+    if raw is None:
+        raw_dict: dict[str, Any] = {}
+    elif isinstance(raw, dict):
+        raw_dict = raw
+    else:
+        raise ConfigError("Invalid 'seerr' section: expected a mapping.")
+
+    allowed_seerr = {"url", "api_key"}
+    unknown_seerr = set(raw_dict.keys()) - allowed_seerr
+    if unknown_seerr:
+        raise ConfigError(
+            f"Unknown key(s) in 'seerr': {sorted(unknown_seerr)}. "
+            f"Valid seerr keys: {sorted(allowed_seerr)}."
+        )
+
+    url = _parse_optional_non_empty_str(raw_dict.get("url"), "seerr.url")
+    if url is None:
+        env_url = env.get("SEERR_URL", "").strip()
+        url = env_url or None
+
+    api_key = _parse_optional_non_empty_str(raw_dict.get("api_key"), "seerr.api_key")
+    if api_key is None:
+        env_key = env.get("SEERR_API_KEY", "").strip()
+        api_key = env_key or None
+
+    if url is None and api_key is None:
+        return None
+    if url is None:
+        raise ConfigError(
+            "Missing Seerr URL: set 'seerr.url' in config.yml or the SEERR_URL environment variable."
+        )
+    if api_key is None:
+        raise ConfigError(
+            "Missing Seerr API key: set 'seerr.api_key' in config.yml or the SEERR_API_KEY environment variable."
+        )
+
+    url = _validate_url(url, "seerr.url")
+    return SeerrConfig(url=url, api_key=api_key)
 
 
 def _parse_settings(raw: Any, env: Mapping[str, str]) -> SettingsConfig:
@@ -590,7 +640,7 @@ def load_config(
                 f"Configuration file {resolved_path} must contain a top-level YAML mapping."
             )
 
-    allowed_top_level = {"plex", "radarr", "collections", "settings", "webhook"}
+    allowed_top_level = {"plex", "radarr", "seerr", "collections", "settings", "webhook"}
     unknown_top_level = set(data.keys()) - allowed_top_level
     if unknown_top_level:
         raise ConfigError(
@@ -600,6 +650,7 @@ def load_config(
 
     plex = _parse_plex(data.get("plex"), effective_env)
     radarr = _parse_radarr(data.get("radarr"), effective_env)
+    seerr = _parse_seerr(data.get("seerr"), effective_env)
     collections = _parse_collections(data.get("collections"))
     settings = _parse_settings(data.get("settings"), effective_env)
     webhook = _parse_webhook(data.get("webhook"), effective_env)
@@ -610,4 +661,5 @@ def load_config(
         collections=collections,
         settings=settings,
         webhook=webhook,
+        seerr=seerr,
     )

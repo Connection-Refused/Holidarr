@@ -8,8 +8,15 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from app.clients import PlexClient, PlexClientError, RadarrClient, RadarrClientError
-from app.config import PlexConfig, RadarrConfig
+from app.clients import (
+    PlexClient,
+    PlexClientError,
+    RadarrClient,
+    RadarrClientError,
+    SeerrClient,
+    SeerrClientError,
+)
+from app.config import PlexConfig, RadarrConfig, SeerrConfig
 
 
 def _mock_response(
@@ -248,3 +255,64 @@ def test_radarr_rejects_non_list_payload() -> None:
 
     with pytest.raises(RadarrClientError, match="expected a list"):
         client.get_movies()
+
+
+def test_seerr_get_requested_movie_tmdb_ids_paginates_and_filters() -> None:
+    session = MagicMock(spec=requests.Session)
+    session.get.side_effect = [
+        _mock_response(
+            json_data={
+                "pageInfo": {"pages": 2, "pageSize": 2, "results": 3, "page": 1},
+                "results": [
+                    # Pending movie -> INCLUDE
+                    {"id": 1, "status": 1, "type": "movie", "media": {"mediaType": "movie", "tmdbId": 100}},
+                    # Declined movie -> EXCLUDE
+                    {"id": 2, "status": 3, "type": "movie", "media": {"mediaType": "movie", "tmdbId": 200}},
+                ],
+            }
+        ),
+        _mock_response(
+            json_data={
+                "pageInfo": {"pages": 2, "pageSize": 2, "results": 3, "page": 2},
+                "results": [
+                    # Approved movie -> INCLUDE
+                    {"id": 3, "status": 2, "type": "movie", "media": {"mediaType": "movie", "tmdbId": 300}},
+                    # TV show -> EXCLUDE
+                    {"id": 4, "status": 2, "type": "tv", "media": {"mediaType": "tv", "tmdbId": 400}},
+                ],
+            }
+        ),
+    ]
+
+    client = SeerrClient(
+        SeerrConfig(url="http://seerr:5055", api_key="seerr-secret"),
+        timeout_seconds=12,
+        session=session,
+    )
+    tmdb_ids = client.get_requested_movie_tmdb_ids(page_size=2)
+
+    assert tmdb_ids == {100, 300}
+    assert session.get.call_count == 2
+    assert session.get.call_args_list[0].kwargs["headers"] == {
+        "X-Api-Key": "seerr-secret",
+        "Accept": "application/json",
+    }
+    assert session.get.call_args_list[0].kwargs["params"] == {"take": 2, "skip": 0, "filter": "all"}
+    assert session.get.call_args_list[1].kwargs["params"] == {"take": 2, "skip": 2, "filter": "all"}
+
+
+def test_seerr_error_redacts_api_key_and_validates_payload() -> None:
+    session = MagicMock(spec=requests.Session)
+    secret = "seerr-super-secret"
+    session.get.side_effect = requests.ConnectionError(f"failed apikey={secret}")
+
+    client = SeerrClient(SeerrConfig(url="http://seerr:5055", api_key=secret), session=session)
+    with pytest.raises(SeerrClientError) as exc_info:
+        client.get_requested_movie_tmdb_ids()
+    assert secret not in str(exc_info.value)
+    assert "[REDACTED]" in str(exc_info.value)
+
+    session.get.side_effect = None
+    session.get.return_value = _mock_response(json_data={"unexpected": []})
+    with pytest.raises(SeerrClientError, match="missing 'results' list"):
+        client.get_requested_movie_tmdb_ids()

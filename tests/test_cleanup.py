@@ -5,7 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from app.cleanup import run_cleanup
-from app.clients import PlexClient, RadarrClient, RadarrClientError
+from app.clients import PlexClient, RadarrClient, RadarrClientError, SeerrClient
 from app.config import AppConfig, PlexConfig, RadarrConfig, SettingsConfig
 
 
@@ -200,3 +200,55 @@ def test_missing_radarr_tags_skips_fetching_movies() -> None:
     assert result.candidates == []
     radarr.get_movies.assert_not_called()
     radarr.delete_movie.assert_not_called()
+
+
+def test_skips_undownloaded_movies_requested_in_seerr() -> None:
+    plex = MagicMock(spec=PlexClient)
+    radarr = MagicMock(spec=RadarrClient)
+    seerr = MagicMock(spec=SeerrClient)
+
+    plex.get_collections.return_value = ["Halloween Movies"]
+    radarr.get_tags.return_value = [{"id": 1, "label": "seasonal-christmas"}]
+    radarr.get_movies.return_value = [
+        # Requested in Seerr -> KEEP
+        {
+            "id": 5696,
+            "tmdbId": 11111,
+            "title": "Christmas Snow",
+            "year": 1986,
+            "hasFile": False,
+            "tags": [1],
+        },
+        # Not requested in Seerr -> DELETE
+        {
+            "id": 9999,
+            "tmdbId": 22222,
+            "title": "Unrequested Holiday Movie",
+            "year": 2020,
+            "hasFile": False,
+            "tags": [1],
+        },
+    ]
+    seerr.get_requested_movie_tmdb_ids.return_value = {11111}
+
+    result = run_cleanup(_make_config(dry_run=False), plex, radarr, seerr_client=seerr)
+
+    assert [c.movie_id for c in result.candidates] == [9999]
+    assert [c.movie_id for c in result.deleted] == [9999]
+    assert [s.movie_id for s in result.skipped_due_to_seerr] == [5696]
+    assert result.skipped_due_to_seerr[0].tmdb_id == 11111
+    radarr.delete_movie.assert_called_once_with(9999, delete_files=False, add_exclusion=False)
+
+
+def test_skips_seerr_call_when_no_inactive_radarr_tags() -> None:
+    plex = MagicMock(spec=PlexClient)
+    radarr = MagicMock(spec=RadarrClient)
+    seerr = MagicMock(spec=SeerrClient)
+
+    plex.get_collections.return_value = ["Christmas Movies"]
+    radarr.get_tags.return_value = [{"id": 99, "label": "unrelated"}]
+
+    result = run_cleanup(_make_config(dry_run=False), plex, radarr, seerr_client=seerr)
+
+    assert result.candidates == []
+    seerr.get_requested_movie_tmdb_ids.assert_not_called()

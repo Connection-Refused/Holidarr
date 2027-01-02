@@ -287,3 +287,39 @@ settings:
             if isinstance(h, RotatingFileHandler):
                 root.removeHandler(h)
                 h.close()
+
+
+def test_main_wires_seerr_client_and_redacts_api_key(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app.clients import SeerrClientError
+
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(
+        """
+plex:
+  url: http://plex:32400
+  token: plex-top-secret-token
+radarr:
+  url: http://radarr:7878
+  api_key: radarr-top-secret-key
+seerr:
+  url: http://seerr:5055
+  api_key: seerr-top-secret-key
+settings:
+  dry_run: true
+  run_once: true
+  log_file: ""
+""",
+        encoding="utf-8",
+    )
+
+    with patch("app.main.run_cleanup") as mock_run:
+        mock_run.return_value = CleanupResult(dry_run=True, plex_collection_count=1)
+        with caplog.at_level(logging.INFO):
+            assert main(["--config", str(cfg)]) == 0
+        assert mock_run.call_args.kwargs["seerr_client"] is not None
+    assert "seerr-top-secret-key" not in caplog.text
+
+    with patch("app.main.run_cleanup", side_effect=SeerrClientError("seerr down")):
+        assert main(["--config", str(cfg)]) == 1

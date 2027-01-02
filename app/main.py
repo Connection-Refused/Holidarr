@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from datetime import datetime
 import logging
 from logging.handlers import RotatingFileHandler
@@ -14,7 +15,7 @@ import threading
 from typing import Sequence
 
 from app.cleanup import run_cleanup
-from app.clients import ClientError, PlexClient, RadarrClient
+from app.clients import ClientError, PlexClient, RadarrClient, SeerrClient
 from app.config import AppConfig, ConfigError, load_config
 from app.cron import parse_cron
 from app.webhook import run_webhook_server
@@ -123,13 +124,19 @@ def configure_logging(
 def execute_once(config: AppConfig) -> int:
     """Execute one cleanup cycle and return a process exit code."""
     try:
-        with (
-            PlexClient(config.plex, timeout_seconds=config.settings.timeout_seconds) as plex_client,
-            RadarrClient(
-                config.radarr, timeout_seconds=config.settings.timeout_seconds
-            ) as radarr_client,
-        ):
-            result = run_cleanup(config, plex_client, radarr_client)
+        with ExitStack() as stack:
+            plex_client = stack.enter_context(
+                PlexClient(config.plex, timeout_seconds=config.settings.timeout_seconds)
+            )
+            radarr_client = stack.enter_context(
+                RadarrClient(config.radarr, timeout_seconds=config.settings.timeout_seconds)
+            )
+            seerr_client: SeerrClient | None = None
+            if config.seerr is not None:
+                seerr_client = stack.enter_context(
+                    SeerrClient(config.seerr, timeout_seconds=config.settings.timeout_seconds)
+                )
+            result = run_cleanup(config, plex_client, radarr_client, seerr_client=seerr_client)
     except ClientError as exc:
         logger.error("Cleanup cycle failed: %s", exc)
         return 1
@@ -174,6 +181,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     secrets: list[str] = [config.plex.token, config.radarr.api_key]
+    if config.seerr is not None:
+        secrets.append(config.seerr.api_key)
     if config.webhook.secret:
         secrets.append(config.webhook.secret)
     try:
@@ -190,7 +199,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     logger.info(
         "Starting Holidarr (dry_run=%s, run_once=%s, interval_hours=%s, cron=%s, "
         "delete_files=%s, add_exclusion=%s, abort_on_empty_plex_collections=%s, "
-        "webhook_enabled=%s, log_file=%s, collections=%d).",
+        "seerr_enabled=%s, webhook_enabled=%s, log_file=%s, collections=%d).",
         config.settings.dry_run,
         config.settings.run_once,
         config.settings.interval_hours,
@@ -198,6 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.settings.delete_files,
         config.settings.add_exclusion,
         config.settings.abort_on_empty_plex_collections,
+        config.seerr is not None,
         config.webhook.enabled,
         config.settings.log_file or "stdout-only",
         len(config.collections),

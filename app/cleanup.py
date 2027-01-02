@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from app.clients import PlexClient, RadarrClient, RadarrClientError
+from app.clients import PlexClient, RadarrClient, RadarrClientError, SeerrClient
 from app.config import AppConfig
 
 logger = logging.getLogger(__name__)
@@ -40,6 +40,17 @@ class SkippedActiveMovie:
 
 
 @dataclass(frozen=True)
+class SkippedSeerrMovie:
+    """An undownloaded movie retained because it is requested in Seerr."""
+
+    movie_id: int
+    tmdb_id: int
+    title: str
+    year: int | None
+    inactive_tags: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class DeletionFailure:
     """Record of an individual Radarr deletion error."""
 
@@ -58,6 +69,7 @@ class CleanupResult:
     inactive_mappings: dict[str, str] = field(default_factory=dict)
     candidates: list[MovieCandidate] = field(default_factory=list)
     skipped_due_to_active_tag: list[SkippedActiveMovie] = field(default_factory=list)
+    skipped_due_to_seerr: list[SkippedSeerrMovie] = field(default_factory=list)
     deleted: list[MovieCandidate] = field(default_factory=list)
     failed: list[DeletionFailure] = field(default_factory=list)
     aborted: bool = False
@@ -72,6 +84,7 @@ def run_cleanup(
     config: AppConfig,
     plex_client: PlexClient,
     radarr_client: RadarrClient,
+    seerr_client: SeerrClient | None = None,
 ) -> CleanupResult:
     """Run one seasonal cleanup cycle."""
     settings = config.settings
@@ -144,9 +157,14 @@ def run_cleanup(
         if tag_id is not None:
             active_id_to_tag[tag_id] = tag
 
+    seerr_requested_tmdb_ids: set[int] = set()
+    if seerr_client is not None:
+        seerr_requested_tmdb_ids = seerr_client.get_requested_movie_tmdb_ids()
+
     movies = radarr_client.get_movies()
     candidates: list[MovieCandidate] = []
     skipped_active: list[SkippedActiveMovie] = []
+    skipped_seerr: list[SkippedSeerrMovie] = []
 
     for movie in movies:
         # Strict check: only target movies explicitly lacking a downloaded file.
@@ -195,6 +213,32 @@ def run_cleanup(
             )
             continue
 
+        tmdb_id = movie.get("tmdbId")
+        if (
+            seerr_requested_tmdb_ids
+            and isinstance(tmdb_id, int)
+            and not isinstance(tmdb_id, bool)
+            and tmdb_id in seerr_requested_tmdb_ids
+        ):
+            logger.info(
+                "Keeping undownloaded movie %s (id=%d, tmdbId=%d): matched inactive tag(s) %s, "
+                "but movie is requested in Seerr.",
+                f"{title} ({year})" if year is not None else title,
+                movie_id,
+                tmdb_id,
+                matched_inactive_tags,
+            )
+            skipped_seerr.append(
+                SkippedSeerrMovie(
+                    movie_id=movie_id,
+                    tmdb_id=tmdb_id,
+                    title=title,
+                    year=year,
+                    inactive_tags=tuple(matched_inactive_tags),
+                )
+            )
+            continue
+
         missing_collections = tuple(inactive_mappings[tag] for tag in matched_inactive_tags)
         candidates.append(
             MovieCandidate(
@@ -209,6 +253,7 @@ def run_cleanup(
     candidates.sort(key=lambda c: (c.title.casefold(), c.movie_id))
     result.candidates = candidates
     result.skipped_due_to_active_tag = skipped_active
+    result.skipped_due_to_seerr = skipped_seerr
 
     if not candidates:
         logger.info("No undownloaded Radarr movies matched inactive seasonal collections.")
@@ -267,10 +312,12 @@ def run_cleanup(
             result.deleted.append(candidate)
 
     logger.info(
-        "Cleanup complete: %d candidate(s), %d removed, %d failed, %d kept via active seasonal tag.",
+        "Cleanup complete: %d candidate(s), %d removed, %d failed, "
+        "%d kept via active seasonal tag, %d kept via Seerr request.",
         len(result.candidates),
         len(result.deleted),
         len(result.failed),
         len(result.skipped_due_to_active_tag),
+        len(result.skipped_due_to_seerr),
     )
     return result

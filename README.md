@@ -13,6 +13,7 @@ Built for [Kometa](https://kometa.wiki/) seasonal collections: when a holiday co
    - `hasFile` is strictly `false`
    - The movie has at least one tag belonging to a seasonal collection **not** present in Plex
    - The movie does **not** also carry a tag for a seasonal collection that **is** currently active in Plex
+   - If Seerr is configured, the movie's TMDB ID does **not** have a non-declined movie request in Seerr
 5. In `dry_run: true` mode (default), logs all matching candidates without modifying Radarr. Otherwise removes each movie via Radarr v3 `DELETE /api/v3/movie/{id}` with `deleteFiles=false` and `addImportExclusion=false` by default.
 
 ## Configuration
@@ -28,6 +29,8 @@ Copy [`config.example.yml`](config.example.yml) to `./config/config.yml` (defaul
 | `plex.library_name` | `"Movies"` | `PLEX_LIBRARY_NAME` (fallback) | Plex library title to resolve dynamically via `/library/sections` |
 | `radarr.url` | *(required)* | `RADARR_URL` (fallback) | Base Radarr URL (e.g. `http://radarr:7878`) |
 | `radarr.api_key` | *(required)* | `RADARR_API_KEY` (fallback) | Radarr API key (sent via `X-Api-Key` header) |
+| `seerr.url` | *(optional)* | `SEERR_URL` (fallback) | Base Seerr (Overseerr/Jellyseerr) URL (e.g. `http://seerr:5055`) |
+| `seerr.api_key` | *(optional)* | `SEERR_API_KEY` (fallback) | Seerr API key (sent via `X-Api-Key` header); skips movies with non-declined requests |
 | `collections` | Built-in Kometa defaults | — | Mapping of Radarr tag -> Plex collection title (dict or list of `{tag, collection}`) |
 | `settings.dry_run` | `true` | `DRY_RUN` (override) | Preview deletions without calling Radarr `DELETE` |
 | `settings.run_once` | `true` | `RUN_ONCE` (override) | Run a single pass and exit; set `false` for scheduled loop |
@@ -161,6 +164,7 @@ webhooks:
 - **Downloaded movies are never targeted**: only movies where Radarr reports `hasFile: false` are considered, and `deleteFiles=false` is sent by default.
 - **Re-addable next season**: `addImportExclusion=false` is sent by default (`settings.add_exclusion: false`).
 - **Multi-season overlap protection**: if an undownloaded movie has tags for both an inactive seasonal collection and a currently active Plex seasonal collection, it is kept.
+- **Seerr request protection**: when `seerr.url` and `seerr.api_key` (or `SEERR_URL` / `SEERR_API_KEY`) are configured, any undownloaded movie whose TMDB ID has a non-declined request in Seerr is skipped. If Seerr cannot be queried, the cleanup cycle aborts safely without deleting anything.
 - **Empty Plex guard**: if Plex returns `0` collections, cleanup aborts without touching Radarr (exit code `0` with a warning) unless `abort_on_empty_plex_collections: false`.
 - **Credential redaction**: Plex tokens and Radarr API keys are sent only via HTTP headers (`X-Plex-Token`, `X-Api-Key`), masked from dataclass `repr`, and redacted from log output and error messages.
 - **Error handling**: per-movie delete failures are logged without stopping the remaining candidates. In `run_once` mode, fatal config/API errors or any deletion failure exit with status code `1`.

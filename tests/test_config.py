@@ -39,6 +39,7 @@ radarr:
     assert cfg.plex.library_name == "Movies"
     assert cfg.radarr.url == "http://radarr.local:7878"
     assert cfg.radarr.api_key == "radarr-secret-456"
+    assert cfg.seerr is None
     assert cfg.collections == DEFAULT_COLLECTIONS
     assert cfg.settings.dry_run is True
     assert cfg.settings.run_once is True
@@ -609,3 +610,71 @@ def test_env_only_config_without_default_file(monkeypatch: pytest.MonkeyPatch) -
 
     with pytest.raises(ConfigError, match="not found"):
         load_config(env={"CONFIG_PATH": "/custom/missing.yml"})
+
+
+def test_seerr_config_from_yaml_and_env(tmp_path: Path) -> None:
+    cfg_path = _write_yaml(
+        tmp_path,
+        """
+plex:
+  url: http://plex:32400
+  token: plex-tok
+radarr:
+  url: http://radarr:7878
+  api_key: radarr-key
+seerr:
+  url: http://seerr:5055/
+  api_key: seerr-secret-key
+""",
+    )
+    cfg = load_config(cfg_path, env={})
+    assert cfg.seerr is not None
+    assert cfg.seerr.url == "http://seerr:5055"
+    assert cfg.seerr.api_key == "seerr-secret-key"
+    assert "seerr-secret-key" not in repr(cfg.seerr)
+
+    no_seerr_cfg = _write_yaml(
+        tmp_path,
+        """
+plex:
+  url: http://plex:32400
+  token: plex-tok
+radarr:
+  url: http://radarr:7878
+  api_key: radarr-key
+""",
+        name="no_seerr.yml",
+    )
+    env_cfg = load_config(
+        no_seerr_cfg,
+        env={"SEERR_URL": "http://seerr.env:5055/", "SEERR_API_KEY": "env-seerr-key"},
+    )
+    assert env_cfg.seerr is not None
+    assert env_cfg.seerr.url == "http://seerr.env:5055"
+    assert env_cfg.seerr.api_key == "env-seerr-key"
+
+
+def test_seerr_config_validation_errors(tmp_path: Path) -> None:
+    base = """
+plex:
+  url: http://plex:32400
+  token: plex-tok
+radarr:
+  url: http://radarr:7878
+  api_key: radarr-key
+"""
+    only_url = _write_yaml(tmp_path, base + "seerr:\n  url: http://seerr:5055\n", name="only_url.yml")
+    with pytest.raises(ConfigError, match="Missing Seerr API key"):
+        load_config(only_url, env={})
+
+    only_key = _write_yaml(tmp_path, base + "seerr:\n  api_key: abc\n", name="only_key.yml")
+    with pytest.raises(ConfigError, match="Missing Seerr URL"):
+        load_config(only_key, env={})
+
+    bad_key = _write_yaml(
+        tmp_path,
+        base + "seerr:\n  url: http://seerr:5055\n  api_key: abc\n  extra: 1\n",
+        name="bad_key.yml",
+    )
+    with pytest.raises(ConfigError, match="Unknown key\\(s\\) in 'seerr'"):
+        load_config(bad_key, env={})

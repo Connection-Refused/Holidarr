@@ -16,6 +16,14 @@ radarr:
   # Optional here if provided via the RADARR_API_KEY environment variable:
   api_key: ""
 
+# Optional Seerr (Overseerr / Jellyseerr) integration.
+# When configured, Holidarr skips any undownloaded movie whose TMDB ID has a
+# non-declined movie request in Seerr.
+# Can also be set via SEERR_URL and SEERR_API_KEY environment variables.
+# seerr:
+#   url: http://seerr:5055
+#   api_key: ""
+
 # Optional mapping of Radarr tag label -> Plex collection title.
 # If omitted, null, or empty, all 19 built-in Kometa seasonal defaults are used:
 #   (from Kometa defaults/movie/seasonal.yml)
